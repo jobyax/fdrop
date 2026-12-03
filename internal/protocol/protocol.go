@@ -2,6 +2,7 @@
 package protocol
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 )
@@ -24,8 +25,24 @@ const (
 // MaxCodeLen borne la taille d'un code de partage.
 const MaxCodeLen = 32
 
+const codeLength = 8
+
+const codeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
 // ErrInvalidJoin signale un message de join mal formé.
 var ErrInvalidJoin = errors.New("invalid join message")
+
+// GenerateCode crée un code de partage aléatoire.
+func GenerateCode() (string, error) {
+	b := make([]byte, codeLength)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	for i := range b {
+		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
+	}
+	return string(b), nil
+}
 
 // WriteJoin envoie [rôle][longueur][code].
 func WriteJoin(w io.Writer, role byte, code string) error {

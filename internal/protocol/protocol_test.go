@@ -4,8 +4,41 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
+
+func TestGenerateCode(t *testing.T) {
+	code, err := GenerateCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(code) != codeLength {
+		t.Fatalf("longueur = %d, attendu %d", len(code), codeLength)
+	}
+	for _, c := range code {
+		if !strings.ContainsRune(codeAlphabet, c) {
+			t.Fatalf("caractère %q hors alphabet", c)
+		}
+	}
+	if _, ok := NormalizeCode(code); !ok {
+		t.Fatalf("code généré refusé par NormalizeCode")
+	}
+}
+
+func TestGenerateCodeUnique(t *testing.T) {
+	first, err := GenerateCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := GenerateCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatalf("deux codes identiques générés, %q", first)
+	}
+}
 
 func TestReadJoin(t *testing.T) {
 	tests := []struct {

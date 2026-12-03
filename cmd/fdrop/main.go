@@ -34,7 +34,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s send -code CODE [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s send [-code CODE] [-relay addr]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "       %s receive -code CODE [-relay addr]\n", os.Args[0])
 	os.Exit(2)
 }
@@ -44,6 +44,15 @@ func runJoin(name string, role byte, args []string) {
 	addr := fs.String("relay", "127.0.0.1:7000", "adresse du relay")
 	code := fs.String("code", "", "code de partage")
 	fs.Parse(args)
+	if *code == "" && role == protocol.RoleSender {
+		generated, err := protocol.GenerateCode()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			os.Exit(1)
+		}
+		*code = generated
+		fmt.Printf("Code de partage — %s\n", *code)
+	}
 	if *code == "" {
 		fmt.Fprintf(os.Stderr, "%s: -code requis\n", name)
 		os.Exit(2)
