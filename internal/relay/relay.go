@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	joinTimeout   = 10 * time.Second
-	statusTimeout = 5 * time.Second
+	joinTimeout   = 30 * time.Second
+	statusTimeout = 10 * time.Second
 )
 
 // Config règle les limites du relay.

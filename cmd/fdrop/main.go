@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"fdrop/internal/peer"
+	"fdrop/internal/protocol"
 	"fdrop/internal/relay"
 )
 
@@ -21,21 +23,70 @@ func main() {
 	switch os.Args[1] {
 	case "relay":
 		runRelay(os.Args[2:])
+	case "send":
+		runJoin("send", protocol.RoleSender, os.Args[2:])
+	case "receive":
+		runJoin("receive", protocol.RoleReceiver, os.Args[2:])
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, "usage: %s relay [-addr host:port]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s send -code CODE [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s receive -code CODE [-relay addr]\n", os.Args[0])
 	os.Exit(2)
+}
+
+func runJoin(name string, role byte, args []string) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	addr := fs.String("relay", "127.0.0.1:7000", "adresse du relay")
+	code := fs.String("code", "", "code de partage")
+	fs.Parse(args)
+	if *code == "" {
+		fmt.Fprintf(os.Stderr, "%s: -code requis\n", name)
+		os.Exit(2)
+	}
+
+	conn, status, err := peer.Join(*addr, *code, role)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
+	}
+	if conn == nil {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", name, statusMessage(status))
+		os.Exit(1)
+	}
+	defer conn.Close()
+
+	if role == protocol.RoleSender {
+		fmt.Println("Receiver connecté, prêt pour le transfert")
+	} else {
+		fmt.Println("Sender connecté, prêt pour la réception")
+	}
+}
+
+func statusMessage(status byte) string {
+	switch status {
+	case protocol.StatusNoSession:
+		return "aucune session pour ce code"
+	case protocol.StatusCodeInUse:
+		return "code déjà utilisé"
+	case protocol.StatusBadRequest:
+		return "requête invalide"
+	case protocol.StatusExpired:
+		return "session expirée"
+	default:
+		return fmt.Sprintf("statut relay inconnu (%d)", status)
+	}
 }
 
 func runRelay(args []string) {
 	fs := flag.NewFlagSet("relay", flag.ExitOnError)
 	addr := fs.String("addr", ":7000", "adresse d'écoute TCP")
 	maxConns := fs.Int("max-conns", 256, "connexions simultanées maximales")
-	ttl := fs.Duration("session-ttl", 2*time.Minute, "attente maximale d'un pair")
+	ttl := fs.Duration("session-ttl", 10*time.Minute, "attente maximale d'un pair")
 	fs.Parse(args)
 	if *addr == "" || *maxConns < 1 || *ttl <= 0 {
 		fmt.Fprintln(os.Stderr, "relay: -addr, -max-conns et -session-ttl doivent être valides")
