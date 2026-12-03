@@ -1,0 +1,246 @@
+// Package relay associe deux clients et copie leurs octets sans les lire.
+package relay
+
+import (
+	"io"
+	"net"
+	"sync"
+	"time"
+
+	"fdrop/internal/protocol"
+)
+
+const (
+	joinTimeout   = 10 * time.Second
+	statusTimeout = 5 * time.Second
+)
+
+// Config règle les limites du relay.
+type Config struct {
+	MaxConns   int
+	SessionTTL time.Duration
+}
+
+// Relay associe les pairs et relaie leurs flux.
+type Relay struct {
+	cfg Config
+
+	mu      sync.Mutex
+	waiting map[string]*session
+	conns   map[net.Conn]struct{}
+	closed  bool
+	done    chan struct{}
+	wg      sync.WaitGroup
+}
+
+type session struct {
+	code    string
+	conn    net.Conn
+	matched chan net.Conn
+	done    chan struct{}
+}
+
+// New crée un relay avec la configuration donnée.
+func New(cfg Config) *Relay {
+	return &Relay{
+		cfg:     cfg,
+		waiting: make(map[string]*session),
+		conns:   make(map[net.Conn]struct{}),
+		done:    make(chan struct{}),
+	}
+}
+
+// Serve accepte les connexions jusqu'à la fermeture du listener ou un arrêt.
+func (r *Relay) Serve(ln net.Listener) error {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			r.mu.Lock()
+			closed := r.closed
+			r.mu.Unlock()
+			if closed {
+				return nil
+			}
+			return err
+		}
+		if !r.track(c) {
+			// Limite atteinte et rôle encore inconnu, donc aucun statut à envoyer.
+			c.Close()
+			continue
+		}
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.handle(c)
+		}()
+	}
+}
+
+// Shutdown ferme toutes les connexions suivies. Idempotent.
+func (r *Relay) Shutdown() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	close(r.done)
+	conns := make([]net.Conn, 0, len(r.conns))
+	for c := range r.conns {
+		conns = append(conns, c)
+	}
+	r.mu.Unlock()
+
+	for _, c := range conns {
+		c.Close()
+	}
+}
+
+// Wait attend la fin de tous les handlers.
+func (r *Relay) Wait() {
+	r.wg.Wait()
+}
+
+func (r *Relay) handle(c net.Conn) {
+	defer r.untrack(c)
+	defer c.Close()
+
+	// Le join doit arriver vite pour ne pas immobiliser une place.
+	c.SetReadDeadline(time.Now().Add(joinTimeout))
+	role, code, err := protocol.ReadJoin(c)
+	if err != nil {
+		if err == protocol.ErrInvalidJoin {
+			r.reply(c, protocol.StatusBadRequest)
+		}
+		return
+	}
+	c.SetReadDeadline(time.Time{})
+
+	switch role {
+	case protocol.RoleSender:
+		r.handleSender(c, code)
+	case protocol.RoleReceiver:
+		r.handleReceiver(c, code)
+	}
+}
+
+func (r *Relay) handleSender(c net.Conn, code string) {
+	s := &session{code: code, conn: c, matched: make(chan net.Conn, 1), done: make(chan struct{})}
+
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	if _, exists := r.waiting[code]; exists {
+		r.mu.Unlock()
+		r.reply(c, protocol.StatusCodeInUse)
+		return
+	}
+	r.waiting[code] = s
+	r.mu.Unlock()
+	// Ce done libère un Receiver qui attend la fin du tunnel.
+	defer close(s.done)
+
+	peer, ok := r.awaitReceiver(s)
+	if !ok {
+		r.reply(c, protocol.StatusExpired)
+		return
+	}
+	if err := r.reply(c, protocol.StatusOK); err != nil {
+		peer.Close()
+		return
+	}
+	// shortcut, pas de timeout d'inactivité, à ajouter en priorité 2.
+	bridge(c, peer)
+}
+
+// awaitReceiver attend un Receiver, l'expiration ou l'arrêt du relay.
+func (r *Relay) awaitReceiver(s *session) (net.Conn, bool) {
+	timer := time.NewTimer(r.cfg.SessionTTL)
+	defer timer.Stop()
+
+	select {
+	case peer := <-s.matched:
+		return peer, true
+	case <-timer.C:
+		r.mu.Lock()
+		if r.waiting[s.code] == s {
+			delete(r.waiting, s.code)
+			r.mu.Unlock()
+			return nil, false
+		}
+		r.mu.Unlock()
+		// Un Receiver a pris la session entre-temps, on l'accepte.
+		return <-s.matched, true
+	case <-r.done:
+		return nil, false
+	}
+}
+
+func (r *Relay) handleReceiver(c net.Conn, code string) {
+	// Le retrait de la table sous verrou garantit un seul Receiver gagnant.
+	r.mu.Lock()
+	s := r.waiting[code]
+	if s == nil {
+		r.mu.Unlock()
+		r.reply(c, protocol.StatusNoSession)
+		return
+	}
+	delete(r.waiting, code)
+	r.mu.Unlock()
+
+	s.matched <- c
+	if err := r.reply(c, protocol.StatusOK); err != nil {
+		s.conn.Close()
+		return
+	}
+	<-s.done
+}
+
+func (r *Relay) reply(c net.Conn, status byte) error {
+	c.SetWriteDeadline(time.Now().Add(statusTimeout))
+	defer c.SetWriteDeadline(time.Time{})
+	return protocol.WriteStatus(c, status)
+}
+
+func (r *Relay) track(c net.Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || len(r.conns) >= r.cfg.MaxConns {
+		return false
+	}
+	r.conns[c] = struct{}{}
+	return true
+}
+
+func (r *Relay) untrack(c net.Conn) {
+	r.mu.Lock()
+	delete(r.conns, c)
+	r.mu.Unlock()
+}
+
+// bridge copie dans les deux sens et propage les demi-fermetures.
+func bridge(a, b net.Conn) {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		io.Copy(a, b)
+		closeWrite(a)
+	}()
+	go func() {
+		defer wg.Done()
+		io.Copy(b, a)
+		closeWrite(b)
+	}()
+	wg.Wait()
+	a.Close()
+	b.Close()
+}
+
+func closeWrite(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		tc.CloseWrite()
+	}
+}

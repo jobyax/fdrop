@@ -1,0 +1,156 @@
+package relay
+
+import (
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"fdrop/internal/protocol"
+)
+
+func startTestRelay(t *testing.T, cfg Config) (string, *Relay) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(cfg)
+
+	served := make(chan struct{})
+	go func() {
+		r.Serve(ln)
+		close(served)
+	}()
+	t.Cleanup(func() {
+		r.Shutdown()
+		ln.Close()
+		<-served
+		r.Wait()
+	})
+	return ln.Addr().String(), r
+}
+
+func dialRelay(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("condition non remplie avant expiration")
+}
+
+func assertStatus(t *testing.T, c net.Conn, want byte) {
+	t.Helper()
+	got, err := protocol.ReadStatus(c)
+	if err != nil {
+		t.Fatalf("lecture du statut: %v", err)
+	}
+	if got != want {
+		t.Fatalf("statut = %d, attendu %d", got, want)
+	}
+}
+
+func TestRelayPairsAndTunnels(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 2 * time.Second})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waiting["ABC123"] != nil
+	})
+
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ABC123"); err != nil {
+		t.Fatal(err)
+	}
+
+	assertStatus(t, sender, protocol.StatusOK)
+	assertStatus(t, receiver, protocol.StatusOK)
+
+	if _, err := sender.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(receiver, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "ping" {
+		t.Fatalf("reçu %q, attendu %q", buf, "ping")
+	}
+
+	if _, err := receiver.Write([]byte("pong")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(sender, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "pong" {
+		t.Fatalf("reçu %q, attendu %q", buf, "pong")
+	}
+}
+
+func TestRelayUnknownSession(t *testing.T) {
+	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
+
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "NOPE"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, receiver, protocol.StatusNoSession)
+}
+
+func TestRelayRejectsDuplicateCode(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
+
+	first := dialRelay(t, addr)
+	if err := protocol.WriteJoin(first, protocol.RoleSender, "SAME1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waiting["SAME1"] != nil
+	})
+
+	second := dialRelay(t, addr)
+	if err := protocol.WriteJoin(second, protocol.RoleSender, "SAME1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, second, protocol.StatusCodeInUse)
+}
+
+func TestRelayExpiresWaitingSession(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 50 * time.Millisecond})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "TTL1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, sender, protocol.StatusExpired)
+
+	r.mu.Lock()
+	_, exists := r.waiting["TTL1"]
+	r.mu.Unlock()
+	if exists {
+		t.Fatal("la session expirée est toujours dans la table")
+	}
+}
