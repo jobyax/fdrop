@@ -38,7 +38,7 @@ func main() {
 func usage() {
 	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "       %s send [-code CODE] [-file PATH] [-relay addr]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s receive -code CODE -out PATH [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s receive -code CODE -out PATH [-fingerprint HEX] [-relay addr]\n", os.Args[0])
 	os.Exit(2)
 }
 
@@ -46,16 +46,22 @@ func runJoin(name string, role byte, args []string) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	addr := fs.String("relay", "127.0.0.1:7000", "adresse du relay")
 	code := fs.String("code", "", "code de partage")
-	var file, out *string
+	var file, out, expected *string
 	if role == protocol.RoleSender {
 		file = fs.String("file", "", "fichier à envoyer")
 	} else {
 		out = fs.String("out", "", "fichier de destination")
+		expected = fs.String("fingerprint", "", "empreinte attendue du Sender")
 	}
 	fs.Parse(args)
 	if out != nil && *out == "" {
 		fmt.Fprintf(os.Stderr, "%s: -out requis\n", name)
 		os.Exit(2)
+	}
+	identity, err := peer.NewIdentity(role)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
 	}
 	if *code == "" && role == protocol.RoleSender {
 		generated, err := protocol.GenerateCode()
@@ -70,6 +76,9 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: -code requis\n", name)
 		os.Exit(2)
 	}
+	if role == protocol.RoleSender {
+		fmt.Printf("Empreinte — %s\n", identity.Fingerprint)
+	}
 
 	conn, status, err := peer.Join(*addr, *code, role)
 	if err != nil {
@@ -80,7 +89,11 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", name, statusMessage(status))
 		os.Exit(1)
 	}
-	secure, err := peer.Secure(conn, role)
+	fp := ""
+	if expected != nil {
+		fp = *expected
+	}
+	secure, peerFP, err := peer.Secure(conn, role, identity, fp)
 	if err != nil {
 		conn.Close()
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
@@ -95,6 +108,13 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Println("Sender connecté, prêt pour la réception")
 	}
 	fmt.Printf("Canal chiffré — %s\n", tls.VersionName(secure.ConnectionState().Version))
+	if expected != nil {
+		state := "non vérifiée"
+		if *expected != "" {
+			state = "vérifiée"
+		}
+		fmt.Printf("Empreinte du Sender — %s (%s)\n", peerFP, state)
+	}
 
 	switch {
 	case file != nil && *file != "":

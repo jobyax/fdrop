@@ -17,8 +17,8 @@ Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés.
 annonce le nom et la taille du fichier, puis le streame avec `-file`. Le Receiver valide ces
 métadonnées, affiche le nom et l'extension, et écrit dans le fichier indiqué par `-out`.
 Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
-Chaque client présente un certificat éphémère et valide celui du pair, mais l'empreinte
-n'est pas encore comparée.
+Chaque client présente un certificat éphémère et valide celui du pair. Le Sender affiche
+l'empreinte de son certificat, le Receiver peut la vérifier avec `-fingerprint`.
 
 ## Démarrage
 
@@ -30,27 +30,29 @@ Lancer le relay.
 go run ./cmd/fdrop relay -addr :7000
 ```
 
-Lancer l'envoi d'un fichier, le code de partage s'affiche puis attend le Receiver.
+Lancer l'envoi d'un fichier, le code de partage et l'empreinte du certificat s'affichent puis
+attendent le Receiver.
 
 ```sh
 go run ./cmd/fdrop send -file ./mon-fichier.zip
 ```
 
-Dans un autre terminal, lancer la réception avec ce code.
+Dans un autre terminal, lancer la réception avec ce code et l'empreinte affichée.
 
 ```sh
-go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip
+go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip -fingerprint A1B2C3D4...
 ```
 
 Le nom et la taille annoncés sont validés avant l'écriture, puis le fichier est écrit dans le
 chemin fourni. Les deux clients affichent `Canal chiffré — TLS 1.3` après l'appairage.
-L'identité du Sender n'est pas encore vérifiée par empreinte, donc un relay malveillant
-pourrait encore s'intercaler.
+Sans `-fingerprint`, le Receiver affiche l'empreinte reçue comme non vérifiée. Avec l'option,
+un écart d'empreinte interrompt le transfert avant toute écriture.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
 obligatoire pour `receive`), `-file` (fichier à envoyer, `send` uniquement), `-out` (fichier
-de destination, `receive` uniquement).
+de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
+`receive` uniquement).
 
 ## Licence
 

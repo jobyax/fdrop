@@ -3,10 +3,12 @@ package peer
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,11 +41,60 @@ func tcpPair(t *testing.T) (net.Conn, net.Conn) {
 	return server, client
 }
 
+func colonize(fp string) string {
+	var b strings.Builder
+	for i := 0; i < len(fp); i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(strings.ToUpper(fp[i : i+2]))
+	}
+	return b.String()
+}
+
+func TestNewIdentity(t *testing.T) {
+	tests := []struct {
+		role byte
+		eku  x509.ExtKeyUsage
+	}{
+		{protocol.RoleSender, x509.ExtKeyUsageServerAuth},
+		{protocol.RoleReceiver, x509.ExtKeyUsageClientAuth},
+	}
+	for _, tt := range tests {
+		id, err := NewIdentity(tt.role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(id.Fingerprint) != 64 {
+			t.Fatalf("empreinte de %d caractères, attendu 64", len(id.Fingerprint))
+		}
+		if _, err := hex.DecodeString(id.Fingerprint); err != nil {
+			t.Fatalf("empreinte non hexadécimale %q", id.Fingerprint)
+		}
+		leaf, err := x509.ParseCertificate(id.Cert.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != tt.eku {
+			t.Fatalf("usage = %v, attendu %v", leaf.ExtKeyUsage, tt.eku)
+		}
+	}
+}
+
 func TestSecureRoundTrip(t *testing.T) {
+	senderID, err := NewIdentity(protocol.RoleSender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiverID, err := NewIdentity(protocol.RoleReceiver)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	serverSide, clientSide := tcpPair(t)
 	serverDone := make(chan error, 1)
 	go func() {
-		conn, err := Secure(serverSide, protocol.RoleSender)
+		conn, _, err := Secure(serverSide, protocol.RoleSender, senderID, "")
 		if err != nil {
 			serverDone <- err
 			return
@@ -62,12 +113,15 @@ func TestSecureRoundTrip(t *testing.T) {
 		serverDone <- err
 	}()
 
-	conn, err := Secure(clientSide, protocol.RoleReceiver)
+	conn, peerFP, err := Secure(clientSide, protocol.RoleReceiver, receiverID, colonize(senderID.Fingerprint))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 
+	if peerFP != senderID.Fingerprint {
+		t.Fatalf("empreinte du pair = %s, attendu %s", peerFP, senderID.Fingerprint)
+	}
 	if v := conn.ConnectionState().Version; v != tls.VersionTLS13 {
 		t.Fatalf("version = %s, attendu %s", tls.VersionName(v), tls.VersionName(tls.VersionTLS13))
 	}
@@ -89,11 +143,39 @@ func TestSecureRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSecureFingerprintMismatch(t *testing.T) {
+	senderID, err := NewIdentity(protocol.RoleSender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiverID, err := NewIdentity(protocol.RoleReceiver)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverSide, clientSide := tcpPair(t)
+	go func() {
+		conn, _, err := Secure(serverSide, protocol.RoleSender, senderID, "")
+		if err == nil {
+			conn.Close()
+		}
+	}()
+
+	_, _, err = Secure(clientSide, protocol.RoleReceiver, receiverID, receiverID.Fingerprint)
+	if !errors.Is(err, ErrFingerprint) {
+		t.Fatalf("erreur = %v, attendu %v", err, ErrFingerprint)
+	}
+}
+
 func TestSecureRejectsPlaintext(t *testing.T) {
+	senderID, err := NewIdentity(protocol.RoleSender)
+	if err != nil {
+		t.Fatal(err)
+	}
 	serverSide, clientSide := tcpPair(t)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Secure(serverSide, protocol.RoleSender)
+		_, _, err := Secure(serverSide, protocol.RoleSender, senderID, "")
 		done <- err
 	}()
 
@@ -108,10 +190,14 @@ func TestSecureRejectsPlaintext(t *testing.T) {
 }
 
 func TestSecureRequiresClientCert(t *testing.T) {
+	senderID, err := NewIdentity(protocol.RoleSender)
+	if err != nil {
+		t.Fatal(err)
+	}
 	serverSide, clientSide := tcpPair(t)
 	done := make(chan error, 1)
 	go func() {
-		_, err := Secure(serverSide, protocol.RoleSender)
+		_, _, err := Secure(serverSide, protocol.RoleSender, senderID, "")
 		done <- err
 	}()
 	go func() {
@@ -158,26 +244,21 @@ func TestVerifyPeer(t *testing.T) {
 		name  string
 		certs []*x509.Certificate
 		usage x509.ExtKeyUsage
+		want  error
 	}{
-		{"certificat serveur valide", []*x509.Certificate{valid}, x509.ExtKeyUsageServerAuth},
-		{"certificat client valide", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageClientAuth},
-		{"certificat absent", nil, x509.ExtKeyUsageServerAuth},
-		{"deux certificats", []*x509.Certificate{valid, valid}, x509.ExtKeyUsageServerAuth},
-		{"expiré", []*x509.Certificate{parseCert(t, expired)}, x509.ExtKeyUsageServerAuth},
-		{"usage différent", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageServerAuth},
-		{"signature altérée", []*x509.Certificate{&tampered}, x509.ExtKeyUsageServerAuth},
+		{"certificat serveur valide", []*x509.Certificate{valid}, x509.ExtKeyUsageServerAuth, nil},
+		{"certificat client valide", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageClientAuth, nil},
+		{"certificat absent", nil, x509.ExtKeyUsageServerAuth, ErrPeerCert},
+		{"deux certificats", []*x509.Certificate{valid, valid}, x509.ExtKeyUsageServerAuth, ErrPeerCert},
+		{"expiré", []*x509.Certificate{parseCert(t, expired)}, x509.ExtKeyUsageServerAuth, ErrPeerCert},
+		{"usage différent", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageServerAuth, ErrPeerCert},
+		{"signature altérée", []*x509.Certificate{&tampered}, x509.ExtKeyUsageServerAuth, ErrPeerCert},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := verifyPeer(tt.certs, tt.usage)
-			want := ErrPeerCert
-			switch tt.name {
-			case "certificat serveur valide", "certificat client valide":
-				want = nil
-			}
-			if !errors.Is(err, want) {
-				t.Fatalf("erreur = %v, attendu %v", err, want)
+			if err := verifyPeer(tt.certs, tt.usage); !errors.Is(err, tt.want) {
+				t.Fatalf("erreur = %v, attendu %v", err, tt.want)
 			}
 		})
 	}
