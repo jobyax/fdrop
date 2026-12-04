@@ -14,6 +14,7 @@ import (
 	"fdrop/internal/peer"
 	"fdrop/internal/protocol"
 	"fdrop/internal/relay"
+	"fdrop/internal/transfer"
 )
 
 func main() {
@@ -34,7 +35,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s send [-code CODE] [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s send [-code CODE] [-file PATH] [-relay addr]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "       %s receive -code CODE [-relay addr]\n", os.Args[0])
 	os.Exit(2)
 }
@@ -43,6 +44,10 @@ func runJoin(name string, role byte, args []string) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	addr := fs.String("relay", "127.0.0.1:7000", "adresse du relay")
 	code := fs.String("code", "", "code de partage")
+	var file *string
+	if role == protocol.RoleSender {
+		file = fs.String("file", "", "fichier à envoyer")
+	}
 	fs.Parse(args)
 	if *code == "" && role == protocol.RoleSender {
 		generated, err := protocol.GenerateCode()
@@ -73,6 +78,23 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Println("Receiver connecté, prêt pour le transfert")
 	} else {
 		fmt.Println("Sender connecté, prêt pour la réception")
+	}
+
+	switch {
+	case file != nil && *file != "":
+		n, err := transfer.Send(conn, *file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			os.Exit(1)
+		}
+		fmt.Printf("Fichier envoyé — %d octets\n", n)
+	case role == protocol.RoleReceiver:
+		n, err := transfer.Receive(conn)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%d octets reçus\n", n)
 	}
 }
 
