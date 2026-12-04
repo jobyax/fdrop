@@ -4,19 +4,19 @@ Fdrop vise un transfert de fichiers chiffré de bout en bout via un relay TCP av
 
 Trois composants Go prévus (standard library) :
 
-- **Sender** — se connecte au relay et attend un Receiver (connexion seulement).
+- **Sender** — se connecte au relay, attend un Receiver puis envoie le fichier.
 - **Relay** — associe Sender et Receiver, relaie les octets sans rien stocker (implémenté).
-- **Receiver** — se connecte au relay et attend le Sender (connexion seulement).
+- **Receiver** — se connecte au relay avec le code puis écrit le fichier reçu.
 
-Le chiffrement reposera sur TLS 1.3 (`crypto/tls`). Aucune base de données, aucun stockage
-permanent sur le VPS.
+Le chiffrement repose sur TLS 1.3 (`crypto/tls`) de bout en bout. Aucune base de données,
+aucun stockage permanent sur le VPS.
 
 ## État
 
 Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés. Le Sender
 annonce le nom et la taille du fichier, puis le streame avec `-file`. Le Receiver valide ces
 métadonnées, affiche le nom et l'extension, et écrit dans le fichier indiqué par `-out`.
-TLS 1.3 arrive ensuite.
+Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
 
 ## Démarrage
 
@@ -41,7 +41,8 @@ go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip
 ```
 
 Le nom et la taille annoncés sont validés avant l'écriture, puis le fichier est écrit dans le
-chemin fourni.
+chemin fourni. Les deux clients affichent `Canal chiffré — TLS 1.3` après l'appairage.
+L'identité du Sender n'est pas encore vérifiée par le Receiver.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,

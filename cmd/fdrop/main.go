@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"log"
@@ -79,6 +80,13 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", name, statusMessage(status))
 		os.Exit(1)
 	}
+	secure, err := peer.Secure(conn, role)
+	if err != nil {
+		conn.Close()
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
+	}
+	conn = secure
 	defer conn.Close()
 
 	if role == protocol.RoleSender {
@@ -86,6 +94,7 @@ func runJoin(name string, role byte, args []string) {
 	} else {
 		fmt.Println("Sender connecté, prêt pour la réception")
 	}
+	fmt.Printf("Canal chiffré — %s\n", tls.VersionName(secure.ConnectionState().Version))
 
 	switch {
 	case file != nil && *file != "":
