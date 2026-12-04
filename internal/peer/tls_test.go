@@ -2,10 +2,13 @@ package peer
 
 import (
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	"fdrop/internal/protocol"
 )
@@ -38,21 +41,25 @@ func tcpPair(t *testing.T) (net.Conn, net.Conn) {
 
 func TestSecureRoundTrip(t *testing.T) {
 	serverSide, clientSide := tcpPair(t)
-	done := make(chan error, 1)
+	serverDone := make(chan error, 1)
 	go func() {
 		conn, err := Secure(serverSide, protocol.RoleSender)
 		if err != nil {
-			done <- err
+			serverDone <- err
 			return
 		}
 		defer conn.Close()
+		if len(conn.ConnectionState().PeerCertificates) != 1 {
+			serverDone <- errors.New("certificat du Receiver absent")
+			return
+		}
 		buf := make([]byte, 5)
 		if _, err := io.ReadFull(conn, buf); err != nil {
-			done <- err
+			serverDone <- err
 			return
 		}
 		_, err = conn.Write([]byte("pong"))
-		done <- err
+		serverDone <- err
 	}()
 
 	conn, err := Secure(clientSide, protocol.RoleReceiver)
@@ -77,7 +84,7 @@ func TestSecureRoundTrip(t *testing.T) {
 	if string(reply) != "pong" {
 		t.Fatalf("réponse = %q, attendu pong", reply)
 	}
-	if err := <-done; err != nil {
+	if err := <-serverDone; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -97,5 +104,81 @@ func TestSecureRejectsPlaintext(t *testing.T) {
 
 	if err := <-done; err == nil {
 		t.Fatal("erreur attendue pour un pair non TLS")
+	}
+}
+
+func TestSecureRequiresClientCert(t *testing.T) {
+	serverSide, clientSide := tcpPair(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := Secure(serverSide, protocol.RoleSender)
+		done <- err
+	}()
+	go func() {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}
+		conn := tls.Client(clientSide, cfg)
+		conn.Handshake()
+		conn.Close()
+	}()
+
+	if err := <-done; err == nil {
+		t.Fatal("erreur attendue sans certificat client")
+	}
+}
+
+func parseCert(t *testing.T, cert tls.Certificate) *x509.Certificate {
+	t.Helper()
+	c, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestVerifyPeer(t *testing.T) {
+	now := time.Now()
+	serverCert, err := newCert(x509.ExtKeyUsageServerAuth, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientCert, err := newCert(x509.ExtKeyUsageClientAuth, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := newCert(x509.ExtKeyUsageServerAuth, now.Add(-2*time.Hour), now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := *parseCert(t, serverCert)
+	tampered.Signature = append([]byte(nil), tampered.Signature...)
+	tampered.Signature[0] ^= 0xff
+	valid := parseCert(t, serverCert)
+
+	tests := []struct {
+		name  string
+		certs []*x509.Certificate
+		usage x509.ExtKeyUsage
+	}{
+		{"certificat serveur valide", []*x509.Certificate{valid}, x509.ExtKeyUsageServerAuth},
+		{"certificat client valide", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageClientAuth},
+		{"certificat absent", nil, x509.ExtKeyUsageServerAuth},
+		{"deux certificats", []*x509.Certificate{valid, valid}, x509.ExtKeyUsageServerAuth},
+		{"expiré", []*x509.Certificate{parseCert(t, expired)}, x509.ExtKeyUsageServerAuth},
+		{"usage différent", []*x509.Certificate{parseCert(t, clientCert)}, x509.ExtKeyUsageServerAuth},
+		{"signature altérée", []*x509.Certificate{&tampered}, x509.ExtKeyUsageServerAuth},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verifyPeer(tt.certs, tt.usage)
+			want := ErrPeerCert
+			switch tt.name {
+			case "certificat serveur valide", "certificat client valide":
+				want = nil
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("erreur = %v, attendu %v", err, want)
+			}
+		})
 	}
 }

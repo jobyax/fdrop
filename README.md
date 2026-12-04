@@ -17,6 +17,8 @@ Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés.
 annonce le nom et la taille du fichier, puis le streame avec `-file`. Le Receiver valide ces
 métadonnées, affiche le nom et l'extension, et écrit dans le fichier indiqué par `-out`.
 Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
+Chaque client présente un certificat éphémère et valide celui du pair, mais l'empreinte
+n'est pas encore comparée.
 
 ## Démarrage
 
@@ -42,7 +44,8 @@ go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip
 
 Le nom et la taille annoncés sont validés avant l'écriture, puis le fichier est écrit dans le
 chemin fourni. Les deux clients affichent `Canal chiffré — TLS 1.3` après l'appairage.
-L'identité du Sender n'est pas encore vérifiée par le Receiver.
+L'identité du Sender n'est pas encore vérifiée par empreinte, donc un relay malveillant
+pourrait encore s'intercaler.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
