@@ -27,6 +27,7 @@ type Relay struct {
 
 	mu      sync.Mutex
 	waiting map[string]*session
+	used    map[string]time.Time
 	conns   map[net.Conn]struct{}
 	closed  bool
 	done    chan struct{}
@@ -45,6 +46,7 @@ func New(cfg Config) *Relay {
 	return &Relay{
 		cfg:     cfg,
 		waiting: make(map[string]*session),
+		used:    make(map[string]time.Time),
 		conns:   make(map[net.Conn]struct{}),
 		done:    make(chan struct{}),
 	}
@@ -132,6 +134,12 @@ func (r *Relay) handleSender(c net.Conn, code string) {
 		r.mu.Unlock()
 		return
 	}
+	r.pruneUsedLocked(time.Now())
+	if _, used := r.used[code]; used {
+		r.mu.Unlock()
+		r.reply(c, protocol.StatusCodeInUse)
+		return
+	}
 	if _, exists := r.waiting[code]; exists {
 		r.mu.Unlock()
 		r.reply(c, protocol.StatusCodeInUse)
@@ -210,6 +218,15 @@ func watchClosed(c net.Conn) (<-chan struct{}, func()) {
 	return gone, stop
 }
 
+// pruneUsedLocked oublie les codes consommés depuis plus que le TTL.
+func (r *Relay) pruneUsedLocked(now time.Time) {
+	for code, exp := range r.used {
+		if now.After(exp) {
+			delete(r.used, code)
+		}
+	}
+}
+
 func (r *Relay) handleReceiver(c net.Conn, code string) {
 	// Le retrait de la table sous verrou garantit un seul Receiver gagnant.
 	r.mu.Lock()
@@ -220,6 +237,7 @@ func (r *Relay) handleReceiver(c net.Conn, code string) {
 		return
 	}
 	delete(r.waiting, code)
+	r.used[code] = time.Now().Add(r.cfg.SessionTTL)
 	r.mu.Unlock()
 
 	s.matched <- c

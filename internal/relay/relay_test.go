@@ -165,6 +165,53 @@ func TestRelayDropsWaitingSenderOnDisconnect(t *testing.T) {
 	assertStatus(t, receiver, protocol.StatusNoSession)
 }
 
+func TestRelayRejectsConsumedCode(t *testing.T) {
+	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 5 * time.Second})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "ONCE1"); err != nil {
+		t.Fatal(err)
+	}
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ONCE1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, sender, protocol.StatusOK)
+	assertStatus(t, receiver, protocol.StatusOK)
+
+	again := dialRelay(t, addr)
+	if err := protocol.WriteJoin(again, protocol.RoleSender, "ONCE1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, again, protocol.StatusCodeInUse)
+}
+
+func TestRelayReleasesConsumedCodeAfterTTL(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 300 * time.Millisecond})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "ONCE2"); err != nil {
+		t.Fatal(err)
+	}
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ONCE2"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, sender, protocol.StatusOK)
+	assertStatus(t, receiver, protocol.StatusOK)
+
+	time.Sleep(400 * time.Millisecond)
+	again := dialRelay(t, addr)
+	if err := protocol.WriteJoin(again, protocol.RoleSender, "ONCE2"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waiting["ONCE2"] != nil
+	})
+}
+
 func TestRelayExpiresWaitingSession(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 50 * time.Millisecond})
 

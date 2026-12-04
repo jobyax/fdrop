@@ -58,7 +58,8 @@ Le Sender et le Receiver affichent enfin la même empreinte `SHA-256` du fichier
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut). Un Sender
 qui se déconnecte pendant l'attente libère sa session immédiatement, un Receiver tardif reçoit
-`aucune session pour ce code`.
+`aucune session pour ce code`. Un code ne sert qu'une fois, le relay refuse sa réutilisation
+pendant `-session-ttl`.
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
 obligatoire pour `receive`), `-file` (fichier à envoyer, obligatoire pour `send`), `-out`
 (fichier de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
