@@ -28,6 +28,26 @@ func TestSendStreamsFile(t *testing.T) {
 	}
 }
 
+func TestReceiveToWritesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "destination.bin")
+	data := bytes.Repeat([]byte("fdrop"), 20000)
+
+	n, err := ReceiveTo(bytes.NewReader(data), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != int64(len(data)) {
+		t.Fatalf("octets = %d, attendu %d", n, len(data))
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatal("fichier écrit différent du flux")
+	}
+}
+
 func TestSendMissingFile(t *testing.T) {
 	if _, err := Send(io.Discard, filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("erreur attendue pour un fichier absent")

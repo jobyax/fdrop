@@ -16,7 +16,15 @@ func Send(w io.Writer, path string) (int64, error) {
 	return io.Copy(w, f)
 }
 
-// Receive lit le flux jusqu'à la fermeture et renvoie le nombre d'octets.
-func Receive(r io.Reader) (int64, error) {
-	return io.Copy(io.Discard, r)
+// ReceiveTo lit le flux et l'écrit dans path.
+func ReceiveTo(r io.Reader, path string) (int64, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(f, r)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return n, err
 }

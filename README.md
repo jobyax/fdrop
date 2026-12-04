@@ -13,9 +13,9 @@ permanent sur le VPS.
 
 ## État
 
-Le Relay TCP et les commandes de connexion `send` et `receive` sont implémentés et testés.
-`send` génère le code de partage et streame un fichier avec `-file`. Le Receiver consomme le
-flux mais ne l'écrit pas encore sur disque. Le transfert disque et TLS 1.3 arrivent ensuite.
+Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés. `send`
+génère le code de partage et streame un fichier avec `-file`. Le Receiver écrit le flux dans
+le fichier indiqué par `-out`. Les métadonnées et TLS 1.3 arrivent ensuite.
 
 ## Démarrage
 
@@ -36,15 +36,16 @@ go run ./cmd/fdrop send -file ./mon-fichier.zip
 Dans un autre terminal, lancer la réception avec ce code.
 
 ```sh
-go run ./cmd/fdrop receive -code ABCD2345
+go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip
 ```
 
-Le fichier est streamé vers le Receiver, qui affiche le nombre d'octets reçus sans encore
-l'écrire sur disque.
+Le fichier est écrit directement dans le chemin fourni, sans encore de nom automatique ni de
+vérification d'intégrité.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
-obligatoire pour `receive`), `-file` (fichier à envoyer, `send` uniquement).
+obligatoire pour `receive`), `-file` (fichier à envoyer, `send` uniquement), `-out` (fichier
+de destination, `receive` uniquement).
 
 ## Licence
 
