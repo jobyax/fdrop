@@ -83,11 +83,11 @@ func TestReceiveToWritesFile(t *testing.T) {
 	if res.Digest != digest {
 		t.Fatalf("empreinte = %x, attendu %x", res.Digest, digest)
 	}
-	if res.Path != path+".part" {
-		t.Fatalf("chemin écrit = %s, attendu %s", res.Path, path+".part")
+	if res.Path != path {
+		t.Fatalf("chemin écrit = %s, attendu %s", res.Path, path)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("fichier final créé avant le renommage")
+	if _, err := os.Stat(path + ".part"); !os.IsNotExist(err) {
+		t.Fatal("fichier temporaire laissé après le renommage")
 	}
 	content, err := os.ReadFile(res.Path)
 	if err != nil {
@@ -98,7 +98,7 @@ func TestReceiveToWritesFile(t *testing.T) {
 	}
 }
 
-func TestReceiveToKeepsExistingFile(t *testing.T) {
+func TestReceiveToReplacesExistingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "existant.bin")
 	if err := os.WriteFile(path, []byte("ancien contenu"), 0o600); err != nil {
 		t.Fatal(err)
@@ -121,8 +121,32 @@ func TestReceiveToKeepsExistingFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(content) != "ancien contenu" {
-		t.Fatalf("fichier existant modifié pendant le transfert")
+	if string(content) != "nouveau contenu" {
+		t.Fatalf("fichier final = %q, attendu le nouveau contenu", content)
+	}
+}
+
+func TestReceiveToKeepsPartOnRenameFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dossier")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("contenu")
+	digest := sha256.Sum256(data)
+
+	var wire bytes.Buffer
+	meta := protocol.Metadata{Name: "source.bin", Size: int64(len(data))}
+	if err := protocol.WriteMetadata(&wire, meta); err != nil {
+		t.Fatal(err)
+	}
+	wire.Write(data)
+	wire.Write(digest[:])
+
+	if _, err := ReceiveTo(&wire, path); err == nil {
+		t.Fatal("erreur attendue quand le renommage échoue")
+	}
+	if _, err := os.Stat(path + ".part"); err != nil {
+		t.Fatalf("fichier temporaire perdu après un renommage impossible %v", err)
 	}
 }
 
@@ -165,6 +189,9 @@ func TestReceiveToRejectsCorruptDigest(t *testing.T) {
 	wire.Write(make([]byte, sha256.Size))
 
 	path := filepath.Join(t.TempDir(), "dest.bin")
+	if err := os.WriteFile(path, []byte("ancien contenu"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := ReceiveTo(&wire, path)
 	if !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("erreur = %v, attendu %v", err, ErrIntegrity)
@@ -172,8 +199,12 @@ func TestReceiveToRejectsCorruptDigest(t *testing.T) {
 	if _, err := os.Stat(path + ".part"); !os.IsNotExist(err) {
 		t.Fatal("fichier corrompu conservé sur disque")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("fichier final créé malgré l'échec")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "ancien contenu" {
+		t.Fatalf("fichier final modifié malgré l'échec")
 	}
 }
 

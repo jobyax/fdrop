@@ -58,7 +58,7 @@ func Send(w io.Writer, path string) (Result, error) {
 	return res, nil
 }
 
-// ReceiveTo lit les métadonnées, le fichier puis son empreinte.
+// ReceiveTo écrit dans un .part puis le renomme après vérification.
 func ReceiveTo(r io.Reader, path string) (Result, error) {
 	meta, err := protocol.ReadMetadata(r)
 	if err != nil {
@@ -85,8 +85,11 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 		os.Remove(part)
 		return Result{}, ErrIntegrity
 	}
+	if err := os.Rename(part, path); err != nil {
+		return Result{}, err
+	}
 	res.Metadata = meta
 	res.Bytes = n
-	res.Path = part
+	res.Path = path
 	return res, nil
 }

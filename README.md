@@ -15,7 +15,8 @@ aucun stockage permanent sur le VPS.
 
 Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés. Le Sender
 annonce le nom et la taille du fichier, puis le streame avec `-file`. Le Receiver valide ces
-métadonnées, affiche le nom et l'extension, et écrit dans `<out>.part`.
+métadonnées, affiche le nom et l'extension, et écrit dans `<out>.part`, renommé en `<out>`
+après vérification.
 Le Sender envoie aussi l'empreinte SHA-256 du fichier. Le Receiver recalcule cette empreinte
 pendant l'écriture, la compare, et supprime le fichier en cas d'écart.
 Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
@@ -46,13 +47,14 @@ go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip -fingerprint A1B2C3D4.
 ```
 
 Le nom et la taille annoncés sont validés avant l'écriture. Le Receiver écrit dans
-`<out>.part`, ce qui laisse intact un fichier existant au chemin final. Les deux clients
-affichent `Canal chiffré — TLS 1.3` après l'appairage.
+`<out>.part` puis le renomme en `<out>` après vérification, ce qui laisse intact un fichier
+existant pendant le transfert. Les deux clients affichent `Canal chiffré — TLS 1.3` après
+l'appairage.
 Sans `-fingerprint`, le Receiver affiche l'empreinte reçue comme non vérifiée. Avec l'option,
 un écart d'empreinte interrompt le transfert avant toute écriture.
 Le Sender et le Receiver affichent enfin la même empreinte `SHA-256` du fichier, comparable à
 `sha256sum`. Le Receiver termine par `Intégrité vérifiée`, sinon il supprime le `.part` et
-échoue. Le renommage vers le chemin final arrive avec la fonctionnalité 17.
+échoue sans toucher au fichier final existant.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
