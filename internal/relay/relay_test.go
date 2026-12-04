@@ -228,3 +228,33 @@ func TestRelayExpiresWaitingSession(t *testing.T) {
 		t.Fatal("la session expirée est toujours dans la table")
 	}
 }
+
+func TestRelayRateLimitsAttempts(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
+
+	for i := 1; i <= maxAttempts; i++ {
+		c := dialRelay(t, addr)
+		if err := protocol.WriteJoin(c, protocol.RoleSender, "LIMIT"); err != nil {
+			t.Fatalf("tentative %d: write join: %v", i, err)
+		}
+		c.Close()
+		time.Sleep(1 * time.Millisecond)
+	}
+
+	r.mu.Lock()
+	if got := len(r.attempts["127.0.0.1"]); got != maxAttempts {
+		t.Fatalf("tentatives = %d, attendu %d", got, maxAttempts)
+	}
+	r.mu.Unlock()
+
+	c := dialRelay(t, addr)
+	if err := protocol.WriteJoin(c, protocol.RoleSender, "LIMIT"); err != nil {
+	}
+	c.Close()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if got := len(r.attempts["127.0.0.1"]); got != maxAttempts {
+		t.Fatalf("tentatives après refus = %d, attendu %d", got, maxAttempts)
+	}
+}

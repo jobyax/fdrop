@@ -13,6 +13,12 @@ import (
 const (
 	joinTimeout   = 30 * time.Second
 	statusTimeout = 10 * time.Second
+	// maxAttempts 10 essais IP
+	maxAttempts = 10
+	// attemptWindow 1 min fenetre
+	attemptWindow = time.Minute
+	// blockDuration blocage 10 min
+	blockDuration = 10 * time.Minute
 )
 
 // Config règle les limites du relay.
@@ -25,13 +31,15 @@ type Config struct {
 type Relay struct {
 	cfg Config
 
-	mu      sync.Mutex
-	waiting map[string]*session
-	used    map[string]time.Time
-	conns   map[net.Conn]struct{}
-	closed  bool
-	done    chan struct{}
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	waiting  map[string]*session
+	used     map[string]time.Time
+	conns    map[net.Conn]struct{}
+	attempts map[string][]time.Time
+	blocked  map[string]time.Time
+	closed   bool
+	done     chan struct{}
+	wg       sync.WaitGroup
 }
 
 type session struct {
@@ -44,11 +52,13 @@ type session struct {
 // New crée un relay avec la configuration donnée.
 func New(cfg Config) *Relay {
 	return &Relay{
-		cfg:     cfg,
-		waiting: make(map[string]*session),
-		used:    make(map[string]time.Time),
-		conns:   make(map[net.Conn]struct{}),
-		done:    make(chan struct{}),
+		cfg:      cfg,
+		waiting:  make(map[string]*session),
+		used:     make(map[string]time.Time),
+		conns:    make(map[net.Conn]struct{}),
+		attempts: make(map[string][]time.Time),
+		blocked:  make(map[string]time.Time),
+		done:     make(chan struct{}),
 	}
 }
 
@@ -64,6 +74,14 @@ func (r *Relay) Serve(ln net.Listener) error {
 				return nil
 			}
 			return err
+		}
+		ip := c.RemoteAddr().String()
+		if host, _, err := net.SplitHostPort(ip); err == nil {
+			ip = host
+		}
+		if !r.allow(ip) {
+			c.Close()
+			continue
 		}
 		if !r.track(c) {
 			// Limite atteinte et rôle encore inconnu, donc aucun statut à envoyer.
@@ -225,6 +243,33 @@ func (r *Relay) pruneUsedLocked(now time.Time) {
 			delete(r.used, code)
 		}
 	}
+}
+
+// allow autorise une tentative depuis l'adresse ip si elle n'est pas bloquée.
+func (r *Relay) allow(ip string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	if until, blocked := r.blocked[ip]; blocked && now.Before(until) {
+		return false
+	}
+	if until, blocked := r.blocked[ip]; blocked && !now.Before(until) {
+		delete(r.blocked, ip)
+	}
+	stamps := r.attempts[ip]
+	kept := stamps[:0]
+	for _, t := range stamps {
+		if now.Sub(t) < attemptWindow {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= maxAttempts {
+		r.attempts[ip] = kept
+		r.blocked[ip] = now.Add(blockDuration)
+		return false
+	}
+	r.attempts[ip] = append(kept, now)
+	return true
 }
 
 func (r *Relay) handleReceiver(c net.Conn, code string) {
