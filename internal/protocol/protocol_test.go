@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"strings"
@@ -86,5 +87,52 @@ func TestWriteJoinRoundTrip(t *testing.T) {
 	}
 	if role != RoleSender || code != "ABC123" {
 		t.Fatalf("join = (%d, %q), attendu (%d, %q)", role, code, RoleSender, "ABC123")
+	}
+}
+
+func frameMetadata(data []byte) []byte {
+	out := make([]byte, 4+len(data))
+	binary.BigEndian.PutUint32(out[:4], uint32(len(data)))
+	copy(out[4:], data)
+	return out
+}
+
+func TestMetadataRoundTrip(t *testing.T) {
+	var buf bytes.Buffer
+	meta := Metadata{Name: "archive.zip", Size: 42}
+	if err := WriteMetadata(&buf, meta); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadMetadata(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != meta {
+		t.Fatalf("métadonnées = %+v, attendu %+v", got, meta)
+	}
+}
+
+func TestReadMetadataInvalid(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"longueur nulle", []byte{0, 0, 0, 0}},
+		{"longueur trop grande", []byte{0, 0, 0x10, 0x01}},
+		{"json invalide", frameMetadata([]byte("{"))},
+		{"taille négative", frameMetadata([]byte(`{"name":"a","size":-1}`))},
+		{"nom vide", frameMetadata([]byte(`{"name":"","size":1}`))},
+		{"nom trop long", frameMetadata([]byte(`{"name":"` + strings.Repeat("a", maxNameLen+1) + `","size":1}`))},
+		{"séparateur", frameMetadata([]byte(`{"name":"a/b","size":1}`))},
+		{"anti-slash", frameMetadata([]byte(`{"name":"a\\b","size":1}`))},
+		{"caractère de contrôle", frameMetadata([]byte(`{"name":"a\u0000b","size":1}`))},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := ReadMetadata(bytes.NewReader(tt.data)); !errors.Is(err, ErrInvalidMetadata) {
+				t.Fatalf("erreur = %v, attendu %v", err, ErrInvalidMetadata)
+			}
+		})
 	}
 }

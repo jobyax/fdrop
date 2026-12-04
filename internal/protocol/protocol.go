@@ -3,8 +3,11 @@ package protocol
 
 import (
 	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 // Rôles déclarés par un client lors du join.
@@ -111,4 +114,78 @@ func ReadStatus(r io.Reader) (byte, error) {
 		return 0, err
 	}
 	return b[0], nil
+}
+
+// MaxMetadataLen borne la taille du bloc de métadonnées.
+const MaxMetadataLen = 4096
+
+const maxNameLen = 255
+
+// Metadata décrit le fichier annoncé par le Sender.
+type Metadata struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// ErrInvalidMetadata signale des métadonnées refusées.
+var ErrInvalidMetadata = errors.New("invalid metadata")
+
+// WriteMetadata envoie la longueur puis le JSON des métadonnées.
+func WriteMetadata(w io.Writer, meta Metadata) error {
+	if err := validateMetadata(meta); err != nil {
+		return err
+	}
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	if len(data) > MaxMetadataLen {
+		return ErrInvalidMetadata
+	}
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], uint32(len(data)))
+	if _, err := w.Write(hdr[:]); err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
+}
+
+// ReadMetadata lit la longueur puis le JSON des métadonnées.
+func ReadMetadata(r io.Reader) (Metadata, error) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return Metadata{}, err
+	}
+	n := binary.BigEndian.Uint32(hdr[:])
+	if n == 0 || n > MaxMetadataLen {
+		return Metadata{}, ErrInvalidMetadata
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return Metadata{}, err
+	}
+	var meta Metadata
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return Metadata{}, ErrInvalidMetadata
+	}
+	if err := validateMetadata(meta); err != nil {
+		return Metadata{}, err
+	}
+	return meta, nil
+}
+
+func validateMetadata(meta Metadata) error {
+	if meta.Size < 0 || len(meta.Name) == 0 || len(meta.Name) > maxNameLen {
+		return ErrInvalidMetadata
+	}
+	if meta.Name == "." || meta.Name == ".." || strings.ContainsAny(meta.Name, `/\`) {
+		return ErrInvalidMetadata
+	}
+	for _, r := range meta.Name {
+		if r < 0x20 || r == 0x7f {
+			return ErrInvalidMetadata
+		}
+	}
+	return nil
 }

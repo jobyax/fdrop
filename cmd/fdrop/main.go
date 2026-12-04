@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -95,12 +96,16 @@ func runJoin(name string, role byte, args []string) {
 		}
 		fmt.Printf("Fichier envoyé — %d octets\n", n)
 	case role == protocol.RoleReceiver:
-		n, err := transfer.ReceiveTo(conn, *out)
+		meta, n, err := transfer.ReceiveTo(conn, *out)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)
 		}
-		fmt.Printf("Fichier reçu — %d octets\n", n)
+		ext := filepath.Ext(meta.Name)
+		if ext == "" {
+			ext = "sans extension"
+		}
+		fmt.Printf("Fichier reçu — %s (%s), %d octets\n", meta.Name, ext, n)
 	}
 }
 
