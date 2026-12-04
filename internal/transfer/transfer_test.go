@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -159,8 +160,8 @@ func TestReceiveToRejectsShortStream(t *testing.T) {
 	}
 	wire.Write(data)
 
-	if _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); err == nil {
-		t.Fatal("erreur attendue pour un flux tronqué")
+	if _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); !errors.Is(err, io.EOF) {
+		t.Fatalf("erreur = %v, attendu un flux tronqué", err)
 	}
 }
 
@@ -209,8 +210,9 @@ func TestReceiveToRejectsCorruptDigest(t *testing.T) {
 }
 
 func TestSendMissingFile(t *testing.T) {
-	if _, err := Send(io.Discard, filepath.Join(t.TempDir(), "absent")); err == nil {
-		t.Fatal("erreur attendue pour un fichier absent")
+	_, err := Send(io.Discard, filepath.Join(t.TempDir(), "absent"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("erreur = %v, attendu un fichier absent", err)
 	}
 }
 

@@ -58,9 +58,10 @@ Le Sender et le Receiver affichent enfin la même empreinte `SHA-256` du fichier
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
-obligatoire pour `receive`), `-file` (fichier à envoyer, `send` uniquement), `-out` (fichier
-de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
-`receive` uniquement).
+obligatoire pour `receive`), `-file` (fichier à envoyer, obligatoire pour `send`), `-out`
+(fichier de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
+`receive` uniquement). Une erreur indique l'étape concernée, ouverture, copie, empreinte ou
+renommage.
 
 ## Licence
 

@@ -37,7 +37,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s send [-code CODE] [-file PATH] [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s send -file PATH [-code CODE] [-relay addr]\n", os.Args[0])
 	fmt.Fprintf(os.Stderr, "       %s receive -code CODE -out PATH [-fingerprint HEX] [-relay addr]\n", os.Args[0])
 	os.Exit(2)
 }
@@ -54,6 +54,10 @@ func runJoin(name string, role byte, args []string) {
 		expected = fs.String("fingerprint", "", "empreinte attendue du Sender")
 	}
 	fs.Parse(args)
+	if file != nil && *file == "" {
+		fmt.Fprintf(os.Stderr, "%s: -file requis\n", name)
+		os.Exit(2)
+	}
 	if out != nil && *out == "" {
 		fmt.Fprintf(os.Stderr, "%s: -out requis\n", name)
 		os.Exit(2)
@@ -117,7 +121,7 @@ func runJoin(name string, role byte, args []string) {
 	}
 
 	switch {
-	case file != nil && *file != "":
+	case file != nil:
 		res, err := transfer.Send(conn, *file)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
