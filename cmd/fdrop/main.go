@@ -138,6 +138,7 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Printf("Fichier reçu — %s (%s), %d octets\n", res.Metadata.Name, ext, res.Bytes)
 		fmt.Printf("SHA-256 — %x\n", res.Digest)
 		fmt.Println("Intégrité vérifiée")
+		fmt.Printf("Fichier temporaire — %s\n", res.Path)
 	}
 }
 

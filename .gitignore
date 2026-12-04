@@ -1,2 +1,5 @@
 # archives
 *.zip
+
+# fichiers temporaires de transfert
+*.part

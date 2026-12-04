@@ -22,6 +22,7 @@ type Result struct {
 	Metadata protocol.Metadata
 	Bytes    int64
 	Digest   [sha256.Size]byte
+	Path     string
 }
 
 // Send annonce les métadonnées, copie le fichier puis son empreinte.
@@ -63,7 +64,8 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	f, err := os.Create(path)
+	part := path + ".part"
+	f, err := os.Create(part)
 	if err != nil {
 		return Result{}, err
 	}
@@ -80,10 +82,11 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 		return Result{}, err
 	}
 	if !bytes.Equal(h.Sum(nil), res.Digest[:]) {
-		os.Remove(path)
+		os.Remove(part)
 		return Result{}, ErrIntegrity
 	}
 	res.Metadata = meta
 	res.Bytes = n
+	res.Path = part
 	return res, nil
 }

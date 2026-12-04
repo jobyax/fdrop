@@ -83,12 +83,46 @@ func TestReceiveToWritesFile(t *testing.T) {
 	if res.Digest != digest {
 		t.Fatalf("empreinte = %x, attendu %x", res.Digest, digest)
 	}
-	content, err := os.ReadFile(path)
+	if res.Path != path+".part" {
+		t.Fatalf("chemin écrit = %s, attendu %s", res.Path, path+".part")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("fichier final créé avant le renommage")
+	}
+	content, err := os.ReadFile(res.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(content, data) {
 		t.Fatal("fichier écrit différent du flux")
+	}
+}
+
+func TestReceiveToKeepsExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existant.bin")
+	if err := os.WriteFile(path, []byte("ancien contenu"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("nouveau contenu")
+	digest := sha256.Sum256(data)
+
+	var wire bytes.Buffer
+	meta := protocol.Metadata{Name: "source.bin", Size: int64(len(data))}
+	if err := protocol.WriteMetadata(&wire, meta); err != nil {
+		t.Fatal(err)
+	}
+	wire.Write(data)
+	wire.Write(digest[:])
+
+	if _, err := ReceiveTo(&wire, path); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "ancien contenu" {
+		t.Fatalf("fichier existant modifié pendant le transfert")
 	}
 }
 
@@ -135,8 +169,11 @@ func TestReceiveToRejectsCorruptDigest(t *testing.T) {
 	if !errors.Is(err, ErrIntegrity) {
 		t.Fatalf("erreur = %v, attendu %v", err, ErrIntegrity)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := os.Stat(path + ".part"); !os.IsNotExist(err) {
 		t.Fatal("fichier corrompu conservé sur disque")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("fichier final créé malgré l'échec")
 	}
 }
 
