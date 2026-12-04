@@ -3,6 +3,7 @@ package transfer
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,6 +117,26 @@ func TestReceiveToRejectsMissingDigest(t *testing.T) {
 
 	if _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); err == nil {
 		t.Fatal("erreur attendue sans empreinte")
+	}
+}
+
+func TestReceiveToRejectsCorruptDigest(t *testing.T) {
+	data := []byte("données corrompues")
+	var wire bytes.Buffer
+	meta := protocol.Metadata{Name: "corrompu.bin", Size: int64(len(data))}
+	if err := protocol.WriteMetadata(&wire, meta); err != nil {
+		t.Fatal(err)
+	}
+	wire.Write(data)
+	wire.Write(make([]byte, sha256.Size))
+
+	path := filepath.Join(t.TempDir(), "dest.bin")
+	_, err := ReceiveTo(&wire, path)
+	if !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("erreur = %v, attendu %v", err, ErrIntegrity)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("fichier corrompu conservé sur disque")
 	}
 }
 

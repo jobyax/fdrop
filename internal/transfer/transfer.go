@@ -2,6 +2,7 @@
 package transfer
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -12,6 +13,9 @@ import (
 )
 
 var errNotRegular = errors.New("fichier non régulier")
+
+// ErrIntegrity signale une empreinte de fichier incorrecte.
+var ErrIntegrity = errors.New("empreinte du fichier incorrecte")
 
 // Result résume un transfert terminé.
 type Result struct {
@@ -63,7 +67,8 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	n, err := io.CopyN(f, r, meta.Size)
+	h := sha256.New()
+	n, err := io.CopyN(io.MultiWriter(f, h), r, meta.Size)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -73,6 +78,10 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 	var res Result
 	if _, err := io.ReadFull(r, res.Digest[:]); err != nil {
 		return Result{}, err
+	}
+	if !bytes.Equal(h.Sum(nil), res.Digest[:]) {
+		os.Remove(path)
+		return Result{}, ErrIntegrity
 	}
 	res.Metadata = meta
 	res.Bytes = n

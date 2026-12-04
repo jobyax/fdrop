@@ -16,7 +16,8 @@ aucun stockage permanent sur le VPS.
 Le Relay TCP et les commandes `send` et `receive` sont implémentés et testés. Le Sender
 annonce le nom et la taille du fichier, puis le streame avec `-file`. Le Receiver valide ces
 métadonnées, affiche le nom et l'extension, et écrit dans le fichier indiqué par `-out`.
-Le Sender envoie aussi l'empreinte SHA-256 du fichier, que les deux clients affichent.
+Le Sender envoie aussi l'empreinte SHA-256 du fichier. Le Receiver recalcule cette empreinte
+pendant l'écriture, la compare, et supprime le fichier en cas d'écart.
 Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
 Chaque client présente un certificat éphémère et valide celui du pair. Le Sender affiche
 l'empreinte de son certificat, le Receiver peut la vérifier avec `-fingerprint`.
@@ -49,7 +50,8 @@ chemin fourni. Les deux clients affichent `Canal chiffré — TLS 1.3` après l'
 Sans `-fingerprint`, le Receiver affiche l'empreinte reçue comme non vérifiée. Avec l'option,
 un écart d'empreinte interrompt le transfert avant toute écriture.
 Le Sender et le Receiver affichent enfin la même empreinte `SHA-256` du fichier, comparable à
-`sha256sum`.
+`sha256sum`. Le Receiver termine par `Intégrité vérifiée`, sinon il supprime le fichier et
+échoue.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut).
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
