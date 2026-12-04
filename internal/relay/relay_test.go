@@ -138,6 +138,33 @@ func TestRelayRejectsDuplicateCode(t *testing.T) {
 	assertStatus(t, second, protocol.StatusCodeInUse)
 }
 
+func TestRelayDropsWaitingSenderOnDisconnect(t *testing.T) {
+	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 10 * time.Second})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "GONE1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waiting["GONE1"] != nil
+	})
+
+	sender.Close()
+	waitFor(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.waiting["GONE1"] == nil
+	})
+
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "GONE1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, receiver, protocol.StatusNoSession)
+}
+
 func TestRelayExpiresWaitingSession(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 50 * time.Millisecond})
 

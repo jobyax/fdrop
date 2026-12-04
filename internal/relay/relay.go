@@ -142,7 +142,9 @@ func (r *Relay) handleSender(c net.Conn, code string) {
 	// Ce done libère un Receiver qui attend la fin du tunnel.
 	defer close(s.done)
 
-	peer, ok := r.awaitReceiver(s)
+	gone, stopWatch := watchClosed(c)
+	peer, ok := r.awaitReceiver(s, gone)
+	stopWatch()
 	if !ok {
 		r.reply(c, protocol.StatusExpired)
 		return
@@ -155,8 +157,8 @@ func (r *Relay) handleSender(c net.Conn, code string) {
 	bridge(c, peer)
 }
 
-// awaitReceiver attend un Receiver, l'expiration ou l'arrêt du relay.
-func (r *Relay) awaitReceiver(s *session) (net.Conn, bool) {
+// awaitReceiver attend un Receiver, l'expiration, l'arrêt ou la perte du Sender.
+func (r *Relay) awaitReceiver(s *session, gone <-chan struct{}) (net.Conn, bool) {
 	timer := time.NewTimer(r.cfg.SessionTTL)
 	defer timer.Stop()
 
@@ -173,9 +175,39 @@ func (r *Relay) awaitReceiver(s *session) (net.Conn, bool) {
 		r.mu.Unlock()
 		// Un Receiver a pris la session entre-temps, on l'accepte.
 		return <-s.matched, true
+	case <-gone:
+		r.mu.Lock()
+		if r.waiting[s.code] == s {
+			delete(r.waiting, s.code)
+			r.mu.Unlock()
+			return nil, false
+		}
+		r.mu.Unlock()
+		// Un Receiver a pris la session juste avant la déconnexion.
+		return <-s.matched, true
 	case <-r.done:
 		return nil, false
 	}
+}
+
+// watchClosed signale la fermeture d'une connexion en attente de pair.
+func watchClosed(c net.Conn) (<-chan struct{}, func()) {
+	gone := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var b [1]byte
+		// shortcut, un octet envoyé avant l'appairage est perdu, à revoir si le protocole change.
+		if _, err := c.Read(b[:]); err != nil {
+			close(gone)
+		}
+	}()
+	stop := func() {
+		c.SetReadDeadline(time.Now())
+		<-done
+		c.SetReadDeadline(time.Time{})
+	}
+	return gone, stop
 }
 
 func (r *Relay) handleReceiver(c net.Conn, code string) {
