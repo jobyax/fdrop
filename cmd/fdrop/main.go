@@ -118,23 +118,25 @@ func runJoin(name string, role byte, args []string) {
 
 	switch {
 	case file != nil && *file != "":
-		n, err := transfer.Send(conn, *file)
+		res, err := transfer.Send(conn, *file)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)
 		}
-		fmt.Printf("Fichier envoyé — %d octets\n", n)
+		fmt.Printf("Fichier envoyé — %d octets\n", res.Bytes)
+		fmt.Printf("SHA-256 — %x\n", res.Digest)
 	case role == protocol.RoleReceiver:
-		meta, n, err := transfer.ReceiveTo(conn, *out)
+		res, err := transfer.ReceiveTo(conn, *out)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)
 		}
-		ext := filepath.Ext(meta.Name)
+		ext := filepath.Ext(res.Metadata.Name)
 		if ext == "" {
 			ext = "sans extension"
 		}
-		fmt.Printf("Fichier reçu — %s (%s), %d octets\n", meta.Name, ext, n)
+		fmt.Printf("Fichier reçu — %s (%s), %d octets\n", res.Metadata.Name, ext, res.Bytes)
+		fmt.Printf("SHA-256 — %x\n", res.Digest)
 	}
 }
 

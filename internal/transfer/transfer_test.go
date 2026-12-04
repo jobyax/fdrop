@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,12 +19,15 @@ func TestSendStreamsFile(t *testing.T) {
 	}
 
 	var wire bytes.Buffer
-	n, err := Send(&wire, path)
+	res, err := Send(&wire, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != int64(len(data)) {
-		t.Fatalf("octets = %d, attendu %d", n, len(data))
+	if res.Bytes != int64(len(data)) {
+		t.Fatalf("octets = %d, attendu %d", res.Bytes, len(data))
+	}
+	if res.Digest != sha256.Sum256(data) {
+		t.Fatalf("empreinte = %x, attendu %x", res.Digest, sha256.Sum256(data))
 	}
 
 	meta, err := protocol.ReadMetadata(&wire)
@@ -33,18 +37,29 @@ func TestSendStreamsFile(t *testing.T) {
 	if meta.Name != "source.bin" || meta.Size != int64(len(data)) {
 		t.Fatalf("métadonnées = %+v, attendu source.bin et %d octets", meta, len(data))
 	}
-	rest, err := io.ReadAll(&wire)
-	if err != nil {
+	body := make([]byte, len(data))
+	if _, err := io.ReadFull(&wire, body); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(rest, data) {
+	if !bytes.Equal(body, data) {
 		t.Fatal("contenu reçu différent du fichier")
+	}
+	var digest [sha256.Size]byte
+	if _, err := io.ReadFull(&wire, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if digest != res.Digest {
+		t.Fatalf("empreinte transmise = %x, attendu %x", digest, res.Digest)
+	}
+	if wire.Len() != 0 {
+		t.Fatalf("%d octets en trop après l'empreinte", wire.Len())
 	}
 }
 
 func TestReceiveToWritesFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "destination.bin")
 	data := bytes.Repeat([]byte("fdrop"), 20000)
+	digest := sha256.Sum256(data)
 
 	var wire bytes.Buffer
 	meta := protocol.Metadata{Name: "source.bin", Size: int64(len(data))}
@@ -52,16 +67,20 @@ func TestReceiveToWritesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire.Write(data)
+	wire.Write(digest[:])
 
-	got, n, err := ReceiveTo(&wire, path)
+	res, err := ReceiveTo(&wire, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != meta {
-		t.Fatalf("métadonnées = %+v, attendu %+v", got, meta)
+	if res.Metadata != meta {
+		t.Fatalf("métadonnées = %+v, attendu %+v", res.Metadata, meta)
 	}
-	if n != int64(len(data)) {
-		t.Fatalf("octets = %d, attendu %d", n, len(data))
+	if res.Bytes != int64(len(data)) {
+		t.Fatalf("octets = %d, attendu %d", res.Bytes, len(data))
+	}
+	if res.Digest != digest {
+		t.Fatalf("empreinte = %x, attendu %x", res.Digest, digest)
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -81,8 +100,22 @@ func TestReceiveToRejectsShortStream(t *testing.T) {
 	}
 	wire.Write(data)
 
-	if _, _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); err == nil {
+	if _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); err == nil {
 		t.Fatal("erreur attendue pour un flux tronqué")
+	}
+}
+
+func TestReceiveToRejectsMissingDigest(t *testing.T) {
+	data := []byte("court")
+	var wire bytes.Buffer
+	meta := protocol.Metadata{Name: "court.bin", Size: int64(len(data))}
+	if err := protocol.WriteMetadata(&wire, meta); err != nil {
+		t.Fatal(err)
+	}
+	wire.Write(data)
+
+	if _, err := ReceiveTo(&wire, filepath.Join(t.TempDir(), "dest.bin")); err == nil {
+		t.Fatal("erreur attendue sans empreinte")
 	}
 }
 

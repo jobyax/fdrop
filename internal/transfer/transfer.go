@@ -2,6 +2,7 @@
 package transfer
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -12,40 +13,68 @@ import (
 
 var errNotRegular = errors.New("fichier non régulier")
 
-// Send annonce les métadonnées puis copie le fichier dans w.
-func Send(w io.Writer, path string) (int64, error) {
+// Result résume un transfert terminé.
+type Result struct {
+	Metadata protocol.Metadata
+	Bytes    int64
+	Digest   [sha256.Size]byte
+}
+
+// Send annonce les métadonnées, copie le fichier puis son empreinte.
+func Send(w io.Writer, path string) (Result, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return Result{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return 0, err
+		return Result{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return 0, errNotRegular
+		return Result{}, errNotRegular
 	}
 	meta := protocol.Metadata{Name: filepath.Base(path), Size: info.Size()}
 	if err := protocol.WriteMetadata(w, meta); err != nil {
-		return 0, err
+		return Result{}, err
 	}
-	return io.Copy(w, f)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, h), f)
+	if err != nil {
+		return Result{}, err
+	}
+	var res Result
+	copy(res.Digest[:], h.Sum(nil))
+	if _, err := w.Write(res.Digest[:]); err != nil {
+		return Result{}, err
+	}
+	res.Metadata = meta
+	res.Bytes = n
+	return res, nil
 }
 
-// ReceiveTo lit les métadonnées puis écrit le flux dans path.
-func ReceiveTo(r io.Reader, path string) (protocol.Metadata, int64, error) {
+// ReceiveTo lit les métadonnées, le fichier puis son empreinte.
+func ReceiveTo(r io.Reader, path string) (Result, error) {
 	meta, err := protocol.ReadMetadata(r)
 	if err != nil {
-		return protocol.Metadata{}, 0, err
+		return Result{}, err
 	}
 	f, err := os.Create(path)
 	if err != nil {
-		return meta, 0, err
+		return Result{}, err
 	}
 	n, err := io.CopyN(f, r, meta.Size)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	return meta, n, err
+	if err != nil {
+		return Result{}, err
+	}
+	var res Result
+	if _, err := io.ReadFull(r, res.Digest[:]); err != nil {
+		return Result{}, err
+	}
+	res.Metadata = meta
+	res.Bytes = n
+	return res, nil
 }
