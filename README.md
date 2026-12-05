@@ -50,15 +50,14 @@ go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip -fingerprint A1B2C3D4.
 ```
 
 Le nom et la taille annoncés sont validés avant l'écriture. Une taille au-delà de 4 Gio est
-refusée, côté Sender comme côté Receiver. Le Receiver écrit dans
-`<out>.part` puis le renomme en `<out>` après vérification, ce qui laisse intact un fichier
-existant pendant le transfert. Les deux clients affichent `Canal chiffré — TLS 1.3` après
-l'appairage.
+refusée, côté Sender comme côté Receiver. Le Receiver refuse un `<out>` déjà présent, écrit
+dans `<out>.part` puis le renomme en `<out>` après vérification. Les deux clients affichent
+`Canal chiffré — TLS 1.3` après l'appairage.
 Sans `-fingerprint`, le Receiver affiche l'empreinte reçue comme non vérifiée. Avec l'option,
 un écart d'empreinte interrompt le transfert avant toute écriture.
 Le Sender et le Receiver affichent enfin la même empreinte `SHA-256` du fichier, comparable à
 `sha256sum`. Le Receiver termine par `Intégrité vérifiée`, sinon il supprime le `.part` et
-échoue sans toucher au fichier final existant.
+échoue.
 
 Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par défaut). Un Sender
 qui se déconnecte pendant l'attente libère sa session immédiatement, un Receiver tardif reçoit
@@ -71,7 +70,7 @@ obligatoire pour `receive`), `-file` (fichier à envoyer, obligatoire pour `send
 (fichier de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
 `receive` uniquement), `-join-timeout` (attente du pair, 15 min par défaut, doit dépasser le
 `-session-ttl` du relay). Une erreur indique l'étape concernée, ouverture, copie, empreinte ou
-renommage.
+renommage, ou signale une destination existante.
 
 ## Licence
 

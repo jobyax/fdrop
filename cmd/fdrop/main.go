@@ -67,6 +67,12 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: -join-timeout doit être positif\n", name)
 		os.Exit(2)
 	}
+	if out != nil {
+		if err := transfer.CheckDest(*out); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			os.Exit(1)
+		}
+	}
 	identity, err := peer.NewIdentity(role)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)

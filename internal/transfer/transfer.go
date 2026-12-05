@@ -18,6 +18,9 @@ var errNotRegular = errors.New("fichier non régulier")
 // ErrIntegrity signale une empreinte de fichier incorrecte.
 var ErrIntegrity = errors.New("empreinte du fichier incorrecte")
 
+// ErrDestExists signale une destination déjà présente.
+var ErrDestExists = errors.New("fichier de destination existant")
+
 // Result résume un transfert terminé.
 type Result struct {
 	Metadata protocol.Metadata
@@ -59,8 +62,21 @@ func Send(w io.Writer, path string) (Result, error) {
 	return res, nil
 }
 
+// CheckDest refuse une destination déjà présente.
+func CheckDest(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return ErrDestExists
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("destination %w", err)
+	}
+	return nil
+}
+
 // ReceiveTo écrit dans un .part puis le renomme après vérification.
 func ReceiveTo(r io.Reader, path string) (Result, error) {
+	if err := CheckDest(path); err != nil {
+		return Result{}, err
+	}
 	meta, err := protocol.ReadMetadata(r)
 	if err != nil {
 		return Result{}, fmt.Errorf("métadonnées %w", err)
@@ -86,6 +102,7 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 		os.Remove(part)
 		return Result{}, ErrIntegrity
 	}
+	// shortcut, une création concurrente après le contrôle peut encore être écrasée.
 	if err := os.Rename(part, path); err != nil {
 		return Result{}, fmt.Errorf("renommage %w", err)
 	}
