@@ -3,3 +3,6 @@
 
 # fichiers temporaires de transfert
 *.part
+
+# binaires compilés
+bin/
