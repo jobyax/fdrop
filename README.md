@@ -72,4 +72,4 @@ Les messages d'erreur indiquent l'étape concernée : ouverture, copie, empreint
 
 ## Licence
 
-À définir.
+Distribué sous [Licence MIT](LICENSE).
