@@ -85,11 +85,22 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: -code requis\n", name)
 		os.Exit(2)
 	}
+	norm, ok := protocol.NormalizeCode(*code)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "%s: code invalide\n", name)
+		os.Exit(2)
+	}
+	token, key, err := protocol.Derive(norm)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
+	}
+	*code = norm
 	if role == protocol.RoleSender {
 		fmt.Printf("Empreinte — %s\n", identity.Fingerprint)
 	}
 
-	conn, status, err := peer.Join(*addr, *code, role, *joinTimeout)
+	conn, status, err := peer.Join(*addr, token, role, *joinTimeout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		os.Exit(1)
@@ -108,8 +119,11 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		os.Exit(1)
 	}
-	conn = secure
-	defer conn.Close()
+	defer secure.Close()
+	if err := peer.Authenticate(secure, role, key); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		os.Exit(1)
+	}
 
 	if role == protocol.RoleSender {
 		fmt.Println("Receiver connecté, prêt pour le transfert")
@@ -127,7 +141,7 @@ func runJoin(name string, role byte, args []string) {
 
 	switch {
 	case file != nil:
-		res, err := transfer.Send(conn, *file)
+		res, err := transfer.Send(secure, *file)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)
@@ -135,7 +149,7 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Printf("Fichier envoyé — %d octets\n", res.Bytes)
 		fmt.Printf("SHA-256 — %x\n", res.Digest)
 	case role == protocol.RoleReceiver:
-		res, err := transfer.ReceiveTo(conn, *out)
+		res, err := transfer.ReceiveTo(secure, *out)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 			os.Exit(1)

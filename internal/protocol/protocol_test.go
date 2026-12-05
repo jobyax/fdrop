@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -9,6 +10,11 @@ import (
 	"strings"
 	"testing"
 )
+
+func tokenOf(s string) []byte {
+	sum := sha256.Sum256([]byte(s))
+	return sum[:]
+}
 
 func TestGenerateCode(t *testing.T) {
 	code, err := GenerateCode()
@@ -43,24 +49,24 @@ func TestGenerateCodeUnique(t *testing.T) {
 }
 
 func TestReadJoin(t *testing.T) {
+	tok := tokenOf("ABC123")
 	tests := []struct {
 		name    string
 		in      []byte
 		wantErr error
 		role    byte
-		code    string
+		token   []byte
 	}{
-		{name: "valide", in: []byte{RoleSender, 6, 'a', 'b', 'c', '1', '2', '3'}, role: RoleSender, code: "ABC123"},
-		{name: "rôle inconnu", in: []byte{9, 1, 'A'}, wantErr: ErrInvalidJoin},
-		{name: "code vide", in: []byte{RoleReceiver, 0}, wantErr: ErrInvalidJoin},
-		{name: "code trop long", in: []byte{RoleReceiver, MaxCodeLen + 1}, wantErr: ErrInvalidJoin},
-		{name: "caractère interdit", in: []byte{RoleReceiver, 3, 'A', '-', 'B'}, wantErr: ErrInvalidJoin},
-		{name: "corps tronqué", in: []byte{RoleReceiver, 5, 'a', 'b'}, wantErr: io.ErrUnexpectedEOF},
+		{name: "valide", in: append([]byte{RoleSender, sha256.Size}, tok...), role: RoleSender, token: tok},
+		{name: "rôle inconnu", in: append([]byte{9, sha256.Size}, tok...), wantErr: ErrInvalidJoin},
+		{name: "token vide", in: []byte{RoleReceiver, 0}, wantErr: ErrInvalidJoin},
+		{name: "token trop long", in: append([]byte{RoleReceiver, sha256.Size + 1}, tok...), wantErr: ErrInvalidJoin},
+		{name: "corps tronqué", in: []byte{RoleReceiver, sha256.Size, 'a', 'b'}, wantErr: io.ErrUnexpectedEOF},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			role, code, err := ReadJoin(bytes.NewReader(tt.in))
+			role, token, err := ReadJoin(bytes.NewReader(tt.in))
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("erreur = %v, attendu %v", err, tt.wantErr)
@@ -70,24 +76,51 @@ func TestReadJoin(t *testing.T) {
 			if err != nil {
 				t.Fatalf("erreur inattendue: %v", err)
 			}
-			if role != tt.role || code != tt.code {
-				t.Fatalf("join = (%d, %q), attendu (%d, %q)", role, code, tt.role, tt.code)
+			if role != tt.role || !bytes.Equal(token, tt.token) {
+				t.Fatalf("join = (%d, %x), attendu (%d, %x)", role, token, tt.role, tt.token)
 			}
 		})
 	}
 }
 
 func TestWriteJoinRoundTrip(t *testing.T) {
+	token := tokenOf("abc123")
 	var buf bytes.Buffer
-	if err := WriteJoin(&buf, RoleSender, "abc123"); err != nil {
+	if err := WriteJoin(&buf, RoleSender, token); err != nil {
 		t.Fatal(err)
 	}
-	role, code, err := ReadJoin(&buf)
+	role, got, err := ReadJoin(&buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if role != RoleSender || code != "ABC123" {
-		t.Fatalf("join = (%d, %q), attendu (%d, %q)", role, code, RoleSender, "ABC123")
+	if role != RoleSender || !bytes.Equal(got, token) {
+		t.Fatalf("join = (%d, %x), attendu (%d, %x)", role, got, RoleSender, token)
+	}
+	if err := WriteJoin(io.Discard, RoleSender, []byte("court")); !errors.Is(err, ErrInvalidJoin) {
+		t.Fatalf("erreur = %v, attendu %v", err, ErrInvalidJoin)
+	}
+}
+
+func TestDerive(t *testing.T) {
+	token, key, err := Derive("abcd2345")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(token) != sha256.Size || len(key) != sha256.Size {
+		t.Fatalf("tailles = %d et %d, attendu %d", len(token), len(key), sha256.Size)
+	}
+	if bytes.Equal(token, key) {
+		t.Fatal("identifiant et clé identiques")
+	}
+	other, _, err := Derive("ABCD2346")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(token, other) {
+		t.Fatal("deux codes différents ont le même identifiant")
+	}
+	if _, _, err := Derive("bad code"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("erreur = %v, attendu %v", err, ErrInvalidCode)
 	}
 }
 

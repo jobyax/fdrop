@@ -1,6 +1,8 @@
 package peer
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"testing"
@@ -9,9 +11,14 @@ import (
 	"fdrop/internal/protocol"
 )
 
+func tokenOf(s string) []byte {
+	sum := sha256.Sum256([]byte(s))
+	return sum[:]
+}
+
 type joinInfo struct {
-	role byte
-	code string
+	role  byte
+	token []byte
 }
 
 func startStub(t *testing.T, reply byte) (string, <-chan joinInfo) {
@@ -27,11 +34,11 @@ func startStub(t *testing.T, reply byte) (string, <-chan joinInfo) {
 			return
 		}
 		defer c.Close()
-		role, code, err := protocol.ReadJoin(c)
+		role, token, err := protocol.ReadJoin(c)
 		if err != nil {
 			return
 		}
-		info <- joinInfo{role: role, code: code}
+		info <- joinInfo{role: role, token: token}
 		protocol.WriteStatus(c, reply)
 	}()
 	t.Cleanup(func() { ln.Close() })
@@ -40,8 +47,9 @@ func startStub(t *testing.T, reply byte) (string, <-chan joinInfo) {
 
 func TestJoinOK(t *testing.T) {
 	addr, info := startStub(t, protocol.StatusOK)
+	token := tokenOf("abc123")
 
-	conn, status, err := Join(addr, "abc123", protocol.RoleSender, DefaultJoinTimeout)
+	conn, status, err := Join(addr, token, protocol.RoleSender, DefaultJoinTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +63,8 @@ func TestJoinOK(t *testing.T) {
 
 	select {
 	case got := <-info:
-		if got.role != protocol.RoleSender || got.code != "ABC123" {
-			t.Fatalf("join = (%d, %q), attendu (%d, %q)", got.role, got.code, protocol.RoleSender, "ABC123")
+		if got.role != protocol.RoleSender || !bytes.Equal(got.token, token) {
+			t.Fatalf("join = (%d, %x), attendu (%d, %x)", got.role, got.token, protocol.RoleSender, token)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("join non reçu par le relay")
@@ -79,7 +87,7 @@ func TestJoinTimeout(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}()
 
-	if _, _, err := Join(ln.Addr().String(), "ABC123", protocol.RoleSender, 50*time.Millisecond); !isTimeout(err) {
+	if _, _, err := Join(ln.Addr().String(), tokenOf("ABC123"), protocol.RoleSender, 50*time.Millisecond); !isTimeout(err) {
 		t.Fatalf("erreur = %v, attendu un timeout", err)
 	}
 }
@@ -92,7 +100,7 @@ func isTimeout(err error) bool {
 func TestJoinRefused(t *testing.T) {
 	addr, _ := startStub(t, protocol.StatusNoSession)
 
-	conn, status, err := Join(addr, "NOPE", protocol.RoleReceiver, DefaultJoinTimeout)
+	conn, status, err := Join(addr, tokenOf("NOPE"), protocol.RoleReceiver, DefaultJoinTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}

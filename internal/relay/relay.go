@@ -46,7 +46,7 @@ type Relay struct {
 }
 
 type session struct {
-	code    string
+	token   string
 	conn    net.Conn
 	matched chan net.Conn
 	done    chan struct{}
@@ -130,7 +130,7 @@ func (r *Relay) handle(c net.Conn) {
 
 	// Le join doit arriver vite pour ne pas immobiliser une place.
 	c.SetReadDeadline(time.Now().Add(joinTimeout))
-	role, code, err := protocol.ReadJoin(c)
+	role, token, err := protocol.ReadJoin(c)
 	if err != nil {
 		if err == protocol.ErrInvalidJoin {
 			r.reply(c, protocol.StatusBadRequest)
@@ -141,14 +141,14 @@ func (r *Relay) handle(c net.Conn) {
 
 	switch role {
 	case protocol.RoleSender:
-		r.handleSender(c, code)
+		r.handleSender(c, string(token))
 	case protocol.RoleReceiver:
-		r.handleReceiver(c, code)
+		r.handleReceiver(c, string(token))
 	}
 }
 
-func (r *Relay) handleSender(c net.Conn, code string) {
-	s := &session{code: code, conn: c, matched: make(chan net.Conn, 1), done: make(chan struct{})}
+func (r *Relay) handleSender(c net.Conn, token string) {
+	s := &session{token: token, conn: c, matched: make(chan net.Conn, 1), done: make(chan struct{})}
 
 	r.mu.Lock()
 	if r.closed {
@@ -156,17 +156,17 @@ func (r *Relay) handleSender(c net.Conn, code string) {
 		return
 	}
 	r.pruneUsedLocked(time.Now())
-	if _, used := r.used[code]; used {
+	if _, used := r.used[token]; used {
 		r.mu.Unlock()
 		r.reply(c, protocol.StatusCodeInUse)
 		return
 	}
-	if _, exists := r.waiting[code]; exists {
+	if _, exists := r.waiting[token]; exists {
 		r.mu.Unlock()
 		r.reply(c, protocol.StatusCodeInUse)
 		return
 	}
-	r.waiting[code] = s
+	r.waiting[token] = s
 	r.mu.Unlock()
 	// Ce done libère un Receiver qui attend la fin du tunnel.
 	defer close(s.done)
@@ -195,8 +195,8 @@ func (r *Relay) awaitReceiver(s *session, gone <-chan struct{}) (net.Conn, bool)
 		return peer, true
 	case <-timer.C:
 		r.mu.Lock()
-		if r.waiting[s.code] == s {
-			delete(r.waiting, s.code)
+		if r.waiting[s.token] == s {
+			delete(r.waiting, s.token)
 			r.mu.Unlock()
 			return nil, false
 		}
@@ -205,8 +205,8 @@ func (r *Relay) awaitReceiver(s *session, gone <-chan struct{}) (net.Conn, bool)
 		return <-s.matched, true
 	case <-gone:
 		r.mu.Lock()
-		if r.waiting[s.code] == s {
-			delete(r.waiting, s.code)
+		if r.waiting[s.token] == s {
+			delete(r.waiting, s.token)
 			r.mu.Unlock()
 			return nil, false
 		}
@@ -238,11 +238,11 @@ func watchClosed(c net.Conn) (<-chan struct{}, func()) {
 	return gone, stop
 }
 
-// pruneUsedLocked oublie les codes consommés depuis plus que le TTL.
+// pruneUsedLocked oublie les identifiants consommés depuis plus que le TTL.
 func (r *Relay) pruneUsedLocked(now time.Time) {
-	for code, exp := range r.used {
+	for token, exp := range r.used {
 		if now.After(exp) {
-			delete(r.used, code)
+			delete(r.used, token)
 		}
 	}
 }
@@ -274,17 +274,17 @@ func (r *Relay) allow(ip string) bool {
 	return true
 }
 
-func (r *Relay) handleReceiver(c net.Conn, code string) {
+func (r *Relay) handleReceiver(c net.Conn, token string) {
 	// Le retrait de la table sous verrou garantit un seul Receiver gagnant.
 	r.mu.Lock()
-	s := r.waiting[code]
+	s := r.waiting[token]
 	if s == nil {
 		r.mu.Unlock()
 		r.reply(c, protocol.StatusNoSession)
 		return
 	}
-	delete(r.waiting, code)
-	r.used[code] = time.Now().Add(r.cfg.SessionTTL)
+	delete(r.waiting, token)
+	r.used[token] = time.Now().Add(r.cfg.SessionTTL)
 	r.mu.Unlock()
 
 	s.matched <- c

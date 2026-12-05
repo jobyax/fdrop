@@ -5,7 +5,7 @@ Fdrop vise un transfert de fichiers chiffré de bout en bout via un relay TCP av
 Trois composants Go prévus (standard library) :
 
 - **Sender** — se connecte au relay, attend un Receiver puis envoie le fichier.
-- **Relay** — associe Sender et Receiver, relaie les octets sans rien stocker (implémenté).
+- **Relay** — associe Sender et Receiver, relaie les octets sans rien stocker ni lire (implémenté).
 - **Receiver** — se connecte au relay avec le code puis écrit le fichier reçu.
 
 Le chiffrement repose sur TLS 1.3 (`crypto/tls`) de bout en bout. Aucune base de données,
@@ -20,6 +20,9 @@ après vérification.
 Le Sender envoie aussi l'empreinte SHA-256 du fichier. Le Receiver recalcule cette empreinte
 pendant l'écriture, la compare, et supprime le fichier en cas d'écart.
 Le canal entre les deux clients est chiffré en TLS 1.3, le relay ne voit que du chiffré.
+Le code de partage n'est jamais envoyé au relay, qui ne reçoit qu'un identifiant dérivé.
+Après le handshake TLS, chaque client prouve à l'autre qu'il connaît le code, preuve liée à
+la session TLS, et le Sender n'envoie le fichier qu'après validation.
 Chaque client présente un certificat éphémère et valide celui du pair. Le Sender affiche
 l'empreinte de son certificat, le Receiver peut la vérifier avec `-fingerprint`.
 

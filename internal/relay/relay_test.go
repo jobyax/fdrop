@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -9,6 +10,15 @@ import (
 
 	"fdrop/internal/protocol"
 )
+
+func testToken(s string) []byte {
+	sum := sha256.Sum256([]byte(s))
+	return sum[:]
+}
+
+func testKey(s string) string {
+	return string(testToken(s))
+}
 
 func isTimeout(err error) bool {
 	var ne net.Error
@@ -75,17 +85,17 @@ func TestRelayPairsAndTunnels(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 2 * time.Second})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "abc123"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("ABC123")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.waiting["ABC123"] != nil
+		return r.waiting[testKey("ABC123")] != nil
 	})
 
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ABC123"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("ABC123")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,11 +132,11 @@ func TestRelayClosesIdleTunnel(t *testing.T) {
 	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "IDLE1"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("IDLE1")); err != nil {
 		t.Fatal(err)
 	}
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "IDLE1"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("IDLE1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, sender, protocol.StatusOK)
@@ -141,7 +151,7 @@ func TestRelayUnknownSession(t *testing.T) {
 	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
 
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "NOPE"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("NOPE")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, receiver, protocol.StatusNoSession)
@@ -151,17 +161,17 @@ func TestRelayRejectsDuplicateCode(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
 
 	first := dialRelay(t, addr)
-	if err := protocol.WriteJoin(first, protocol.RoleSender, "SAME1"); err != nil {
+	if err := protocol.WriteJoin(first, protocol.RoleSender, testToken("SAME1")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.waiting["SAME1"] != nil
+		return r.waiting[testKey("SAME1")] != nil
 	})
 
 	second := dialRelay(t, addr)
-	if err := protocol.WriteJoin(second, protocol.RoleSender, "SAME1"); err != nil {
+	if err := protocol.WriteJoin(second, protocol.RoleSender, testToken("SAME1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, second, protocol.StatusCodeInUse)
@@ -171,24 +181,24 @@ func TestRelayDropsWaitingSenderOnDisconnect(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 10 * time.Second})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "GONE1"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("GONE1")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.waiting["GONE1"] != nil
+		return r.waiting[testKey("GONE1")] != nil
 	})
 
 	sender.Close()
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.waiting["GONE1"] == nil
+		return r.waiting[testKey("GONE1")] == nil
 	})
 
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "GONE1"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("GONE1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, receiver, protocol.StatusNoSession)
@@ -198,18 +208,18 @@ func TestRelayRejectsConsumedCode(t *testing.T) {
 	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 5 * time.Second})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "ONCE1"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("ONCE1")); err != nil {
 		t.Fatal(err)
 	}
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ONCE1"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("ONCE1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, sender, protocol.StatusOK)
 	assertStatus(t, receiver, protocol.StatusOK)
 
 	again := dialRelay(t, addr)
-	if err := protocol.WriteJoin(again, protocol.RoleSender, "ONCE1"); err != nil {
+	if err := protocol.WriteJoin(again, protocol.RoleSender, testToken("ONCE1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, again, protocol.StatusCodeInUse)
@@ -219,11 +229,11 @@ func TestRelayReleasesConsumedCodeAfterTTL(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 300 * time.Millisecond})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "ONCE2"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("ONCE2")); err != nil {
 		t.Fatal(err)
 	}
 	receiver := dialRelay(t, addr)
-	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "ONCE2"); err != nil {
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("ONCE2")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, sender, protocol.StatusOK)
@@ -231,13 +241,13 @@ func TestRelayReleasesConsumedCodeAfterTTL(t *testing.T) {
 
 	time.Sleep(400 * time.Millisecond)
 	again := dialRelay(t, addr)
-	if err := protocol.WriteJoin(again, protocol.RoleSender, "ONCE2"); err != nil {
+	if err := protocol.WriteJoin(again, protocol.RoleSender, testToken("ONCE2")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.waiting["ONCE2"] != nil
+		return r.waiting[testKey("ONCE2")] != nil
 	})
 }
 
@@ -245,13 +255,13 @@ func TestRelayExpiresWaitingSession(t *testing.T) {
 	addr, r := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 50 * time.Millisecond})
 
 	sender := dialRelay(t, addr)
-	if err := protocol.WriteJoin(sender, protocol.RoleSender, "TTL1"); err != nil {
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("TTL1")); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, sender, protocol.StatusExpired)
 
 	r.mu.Lock()
-	_, exists := r.waiting["TTL1"]
+	_, exists := r.waiting[testKey("TTL1")]
 	r.mu.Unlock()
 	if exists {
 		t.Fatal("la session expirée est toujours dans la table")
@@ -263,7 +273,7 @@ func TestRelayRateLimitsAttempts(t *testing.T) {
 
 	for i := 1; i <= maxAttempts; i++ {
 		c := dialRelay(t, addr)
-		if err := protocol.WriteJoin(c, protocol.RoleSender, "LIMIT"); err != nil {
+		if err := protocol.WriteJoin(c, protocol.RoleSender, testToken("LIMIT")); err != nil {
 			t.Fatalf("tentative %d: write join: %v", i, err)
 		}
 		c.Close()
@@ -277,7 +287,7 @@ func TestRelayRateLimitsAttempts(t *testing.T) {
 	r.mu.Unlock()
 
 	c := dialRelay(t, addr)
-	if err := protocol.WriteJoin(c, protocol.RoleSender, "LIMIT"); err != nil {
+	if err := protocol.WriteJoin(c, protocol.RoleSender, testToken("LIMIT")); err != nil {
 	}
 	c.Close()
 

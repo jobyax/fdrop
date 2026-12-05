@@ -2,7 +2,9 @@
 package protocol
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -47,38 +49,37 @@ func GenerateCode() (string, error) {
 	return string(b), nil
 }
 
-// WriteJoin envoie [rôle][longueur][code].
-func WriteJoin(w io.Writer, role byte, code string) error {
-	if len(code) == 0 || len(code) > MaxCodeLen {
+// WriteJoin envoie [rôle][longueur][token].
+func WriteJoin(w io.Writer, role byte, token []byte) error {
+	if role != RoleSender && role != RoleReceiver {
 		return ErrInvalidJoin
 	}
-	buf := make([]byte, 2+len(code))
+	if len(token) != sha256.Size {
+		return ErrInvalidJoin
+	}
+	buf := make([]byte, 2+len(token))
 	buf[0] = role
-	buf[1] = byte(len(code))
-	copy(buf[2:], code)
+	buf[1] = byte(len(token))
+	copy(buf[2:], token)
 	_, err := w.Write(buf)
 	return err
 }
 
-// ReadJoin lit [rôle][longueur][code] et normalise le code en majuscules.
-func ReadJoin(r io.Reader) (byte, string, error) {
+// ReadJoin lit [rôle][longueur][token].
+func ReadJoin(r io.Reader) (byte, []byte, error) {
 	var hdr [2]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	role, n := hdr[0], int(hdr[1])
-	if (role != RoleSender && role != RoleReceiver) || n == 0 || n > MaxCodeLen {
-		return 0, "", ErrInvalidJoin
+	if (role != RoleSender && role != RoleReceiver) || n != sha256.Size {
+		return 0, nil, ErrInvalidJoin
 	}
-	raw := make([]byte, n)
-	if _, err := io.ReadFull(r, raw); err != nil {
-		return 0, "", err
+	token := make([]byte, n)
+	if _, err := io.ReadFull(r, token); err != nil {
+		return 0, nil, err
 	}
-	code, ok := NormalizeCode(string(raw))
-	if !ok {
-		return 0, "", ErrInvalidJoin
-	}
-	return role, code, nil
+	return role, token, nil
 }
 
 // NormalizeCode accepte uniquement les lettres A-Z et les chiffres 0-9.
@@ -99,6 +100,30 @@ func NormalizeCode(s string) (string, bool) {
 		b[i] = c
 	}
 	return string(b), true
+}
+
+// ErrInvalidCode signale un code de partage invalide.
+var ErrInvalidCode = errors.New("code de partage invalide")
+
+const deriveRounds = 200000
+
+// Derive calcule l'identifiant public et la clé secrète d'un code.
+func Derive(code string) (token, key []byte, err error) {
+	norm, ok := NormalizeCode(code)
+	if !ok {
+		return nil, nil, ErrInvalidCode
+	}
+	sum := sha256.Sum256([]byte("fdrop v1|" + norm))
+	for i := 0; i < deriveRounds; i++ {
+		sum = sha256.Sum256(sum[:])
+	}
+	return mac(sum[:], "pair"), mac(sum[:], "auth"), nil
+}
+
+func mac(key []byte, label string) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(label))
+	return m.Sum(nil)
 }
 
 // WriteStatus envoie un unique octet de statut.
