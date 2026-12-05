@@ -92,10 +92,12 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 		err = cerr
 	}
 	if err != nil {
+		os.Remove(part)
 		return Result{}, fmt.Errorf("copie %w", err)
 	}
 	var res Result
 	if _, err := io.ReadFull(r, res.Digest[:]); err != nil {
+		os.Remove(part)
 		return Result{}, fmt.Errorf("empreinte %w", err)
 	}
 	if !bytes.Equal(h.Sum(nil), res.Digest[:]) {
@@ -104,6 +106,7 @@ func ReceiveTo(r io.Reader, path string) (Result, error) {
 	}
 	// shortcut, une création concurrente après le contrôle peut encore être écrasée.
 	if err := os.Rename(part, path); err != nil {
+		os.Remove(part)
 		return Result{}, fmt.Errorf("renommage %w", err)
 	}
 	res.Metadata = meta
