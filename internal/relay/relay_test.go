@@ -129,7 +129,7 @@ func TestRelayClosesIdleTunnel(t *testing.T) {
 	transferIdle = 100 * time.Millisecond
 	t.Cleanup(func() { transferIdle = old })
 
-	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
+	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 2 * time.Second})
 
 	sender := dialRelay(t, addr)
 	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("IDLE1")); err != nil {
@@ -145,6 +145,50 @@ func TestRelayClosesIdleTunnel(t *testing.T) {
 	if _, err := sender.Read(make([]byte, 1)); err == nil || isTimeout(err) {
 		t.Fatalf("tunnel inactif toujours ouvert, erreur %v", err)
 	}
+}
+
+func TestRelayClosesSlowTunnel(t *testing.T) {
+	old := transferIdle
+	transferIdle = 300 * time.Millisecond
+	t.Cleanup(func() { transferIdle = old })
+
+	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: 2 * time.Second})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, testToken("SLOW1")); err != nil {
+		t.Fatal(err)
+	}
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, testToken("SLOW1")); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, sender, protocol.StatusOK)
+	assertStatus(t, receiver, protocol.StatusOK)
+
+	one := make([]byte, 1)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := sender.Write([]byte("x")); err != nil {
+			return
+		}
+		if _, err := receiver.Read(one); err != nil {
+			if isTimeout(err) {
+				t.Fatalf("tunnel lent toujours ouvert, %v", err)
+			}
+			return
+		}
+		if _, err := receiver.Write([]byte("y")); err != nil {
+			return
+		}
+		if _, err := sender.Read(one); err != nil {
+			if isTimeout(err) {
+				t.Fatalf("tunnel lent toujours ouvert, %v", err)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("tunnel lent toujours ouvert")
 }
 
 func TestRelayUnknownSession(t *testing.T) {

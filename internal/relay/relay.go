@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fdrop/internal/protocol"
@@ -23,6 +24,9 @@ const (
 
 // transferIdle coupe un tunnel sans octets échangés.
 var transferIdle = 5 * time.Minute
+
+// minRateBps impose un débit minimal par tunnel.
+const minRateBps = 1024
 
 // Config règle les limites du relay.
 type Config struct {
@@ -319,8 +323,16 @@ func (r *Relay) untrack(c net.Conn) {
 
 // bridge copie dans les deux sens et propage les demi-fermetures.
 func bridge(a, b net.Conn) {
-	ia := idleConn{Conn: a, idle: transferIdle}
-	ib := idleConn{Conn: b, idle: transferIdle}
+	var moved atomic.Int64
+	idle := transferIdle
+	ia := idleConn{Conn: a, idle: idle, moved: &moved}
+	ib := idleConn{Conn: b, idle: idle, moved: &moved}
+	stop := make(chan struct{})
+	rateDone := make(chan struct{})
+	go func() {
+		defer close(rateDone)
+		watchRate(a, b, &moved, stop, idle)
+	}()
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -334,19 +346,46 @@ func bridge(a, b net.Conn) {
 		closeWrite(b)
 	}()
 	wg.Wait()
+	close(stop)
+	<-rateDone
 	a.Close()
 	b.Close()
+}
+
+// watchRate coupe un tunnel dont le débit moyen reste trop faible.
+func watchRate(a, b net.Conn, moved *atomic.Int64, stop <-chan struct{}, idle time.Duration) {
+	floor := int64(minRateBps) * idle.Nanoseconds() / int64(time.Second)
+	ticker := time.NewTicker(idle)
+	defer ticker.Stop()
+	last := moved.Load()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			now := moved.Load()
+			if now-last < floor {
+				a.Close()
+				b.Close()
+				return
+			}
+			last = now
+		}
+	}
 }
 
 // idleConn arme un délai avant chaque lecture et chaque écriture.
 type idleConn struct {
 	net.Conn
-	idle time.Duration
+	idle  time.Duration
+	moved *atomic.Int64
 }
 
 func (c idleConn) Read(p []byte) (int, error) {
 	c.Conn.SetReadDeadline(time.Now().Add(c.idle))
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	c.moved.Add(int64(n))
+	return n, err
 }
 
 func (c idleConn) Write(p []byte) (int, error) {

@@ -64,7 +64,8 @@ qui se déconnecte pendant l'attente libère sa session immédiatement, un Recei
 `aucune session pour ce code`. Un code ne sert qu'une fois, le relay refuse sa réutilisation
 pendant `-session-ttl`. Le relay limite aussi les tentatives de connexion par adresse IP
 (10 par minute) pour se protéger contre les essais répétés de codes. Un tunnel sans octets
-échangés pendant 5 minutes est fermé des deux côtés.
+échangés pendant 5 minutes est fermé des deux côtés, et un tunnel dont le débit moyen reste
+sous 1 Kio/s sur cette même fenêtre est aussi fermé.
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
 obligatoire pour `receive`), `-file` (fichier à envoyer, obligatoire pour `send`), `-out`
 (fichier de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
