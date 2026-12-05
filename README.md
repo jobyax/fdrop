@@ -46,7 +46,8 @@ Dans un autre terminal, lancer la réception avec ce code et l'empreinte affich�
 go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip -fingerprint A1B2C3D4...
 ```
 
-Le nom et la taille annoncés sont validés avant l'écriture. Le Receiver écrit dans
+Le nom et la taille annoncés sont validés avant l'écriture. Une taille au-delà de 4 Gio est
+refusée, côté Sender comme côté Receiver. Le Receiver écrit dans
 `<out>.part` puis le renomme en `<out>` après vérification, ce qui laisse intact un fichier
 existant pendant le transfert. Les deux clients affichent `Canal chiffré — TLS 1.3` après
 l'appairage.
@@ -60,11 +61,13 @@ Options du relay — `-max-conns` (256 par défaut), `-session-ttl` (10 min par 
 qui se déconnecte pendant l'attente libère sa session immédiatement, un Receiver tardif reçoit
 `aucune session pour ce code`. Un code ne sert qu'une fois, le relay refuse sa réutilisation
 pendant `-session-ttl`. Le relay limite aussi les tentatives de connexion par adresse IP
-(10 par minute) pour se protéger contre les essais répétés de codes.
+(10 par minute) pour se protéger contre les essais répétés de codes. Un tunnel sans octets
+échangés pendant 5 minutes est fermé des deux côtés.
 Options des clients — `-relay` (127.0.0.1:7000 par défaut), `-code` (généré pour `send`,
 obligatoire pour `receive`), `-file` (fichier à envoyer, obligatoire pour `send`), `-out`
 (fichier de destination, `receive` uniquement), `-fingerprint` (empreinte attendue du Sender,
-`receive` uniquement). Une erreur indique l'étape concernée, ouverture, copie, empreinte ou
+`receive` uniquement), `-join-timeout` (attente du pair, 15 min par défaut, doit dépasser le
+`-session-ttl` du relay). Une erreur indique l'étape concernée, ouverture, copie, empreinte ou
 renommage.
 
 ## Licence

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -109,6 +110,17 @@ func TestMetadataRoundTrip(t *testing.T) {
 	}
 	if got != meta {
 		t.Fatalf("métadonnées = %+v, attendu %+v", got, meta)
+	}
+}
+
+func TestMetadataTooLarge(t *testing.T) {
+	meta := Metadata{Name: "gros.bin", Size: MaxFileSize + 1}
+	if err := WriteMetadata(io.Discard, meta); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("écriture erreur = %v, attendu %v", err, ErrFileTooLarge)
+	}
+	frame := frameMetadata([]byte(`{"name":"gros.bin","size":` + strconv.FormatInt(MaxFileSize+1, 10) + `}`))
+	if _, err := ReadMetadata(bytes.NewReader(frame)); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("lecture erreur = %v, attendu %v", err, ErrFileTooLarge)
 	}
 }
 

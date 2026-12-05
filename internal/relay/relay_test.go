@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -8,6 +9,11 @@ import (
 
 	"fdrop/internal/protocol"
 )
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
 
 func startTestRelay(t *testing.T, cfg Config) (string, *Relay) {
 	t.Helper()
@@ -105,6 +111,29 @@ func TestRelayPairsAndTunnels(t *testing.T) {
 	}
 	if string(buf) != "pong" {
 		t.Fatalf("reçu %q, attendu %q", buf, "pong")
+	}
+}
+
+func TestRelayClosesIdleTunnel(t *testing.T) {
+	old := transferIdle
+	transferIdle = 100 * time.Millisecond
+	t.Cleanup(func() { transferIdle = old })
+
+	addr, _ := startTestRelay(t, Config{MaxConns: 10, SessionTTL: time.Second})
+
+	sender := dialRelay(t, addr)
+	if err := protocol.WriteJoin(sender, protocol.RoleSender, "IDLE1"); err != nil {
+		t.Fatal(err)
+	}
+	receiver := dialRelay(t, addr)
+	if err := protocol.WriteJoin(receiver, protocol.RoleReceiver, "IDLE1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, sender, protocol.StatusOK)
+	assertStatus(t, receiver, protocol.StatusOK)
+
+	if _, err := sender.Read(make([]byte, 1)); err == nil || isTimeout(err) {
+		t.Fatalf("tunnel inactif toujours ouvert, erreur %v", err)
 	}
 }
 

@@ -119,6 +119,9 @@ func ReadStatus(r io.Reader) (byte, error) {
 // MaxMetadataLen borne la taille du bloc de métadonnées.
 const MaxMetadataLen = 4096
 
+// MaxFileSize borne la taille annoncée d'un fichier.
+const MaxFileSize int64 = 4 << 30
+
 const maxNameLen = 255
 
 // Metadata décrit le fichier annoncé par le Sender.
@@ -129,6 +132,9 @@ type Metadata struct {
 
 // ErrInvalidMetadata signale des métadonnées refusées.
 var ErrInvalidMetadata = errors.New("invalid metadata")
+
+// ErrFileTooLarge signale un fichier au-delà de la limite.
+var ErrFileTooLarge = errors.New("fichier trop volumineux")
 
 // WriteMetadata envoie la longueur puis le JSON des métadonnées.
 func WriteMetadata(w io.Writer, meta Metadata) error {
@@ -178,6 +184,9 @@ func ReadMetadata(r io.Reader) (Metadata, error) {
 func validateMetadata(meta Metadata) error {
 	if meta.Size < 0 || len(meta.Name) == 0 || len(meta.Name) > maxNameLen {
 		return ErrInvalidMetadata
+	}
+	if meta.Size > MaxFileSize {
+		return ErrFileTooLarge
 	}
 	if meta.Name == "." || meta.Name == ".." || strings.ContainsAny(meta.Name, `/\`) {
 		return ErrInvalidMetadata

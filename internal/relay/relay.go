@@ -21,6 +21,9 @@ const (
 	blockDuration = 10 * time.Minute
 )
 
+// transferIdle coupe un tunnel sans octets échangés.
+var transferIdle = 5 * time.Minute
+
 // Config règle les limites du relay.
 type Config struct {
 	MaxConns   int
@@ -179,7 +182,6 @@ func (r *Relay) handleSender(c net.Conn, code string) {
 		peer.Close()
 		return
 	}
-	// shortcut, pas de timeout d'inactivité, à ajouter en priorité 2.
 	bridge(c, peer)
 }
 
@@ -317,21 +319,39 @@ func (r *Relay) untrack(c net.Conn) {
 
 // bridge copie dans les deux sens et propage les demi-fermetures.
 func bridge(a, b net.Conn) {
+	ia := idleConn{Conn: a, idle: transferIdle}
+	ib := idleConn{Conn: b, idle: transferIdle}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		io.Copy(a, b)
+		io.Copy(ia, ib)
 		closeWrite(a)
 	}()
 	go func() {
 		defer wg.Done()
-		io.Copy(b, a)
+		io.Copy(ib, ia)
 		closeWrite(b)
 	}()
 	wg.Wait()
 	a.Close()
 	b.Close()
+}
+
+// idleConn arme un délai avant chaque lecture et chaque écriture.
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c idleConn) Read(p []byte) (int, error) {
+	c.Conn.SetReadDeadline(time.Now().Add(c.idle))
+	return c.Conn.Read(p)
+}
+
+func (c idleConn) Write(p []byte) (int, error) {
+	c.Conn.SetWriteDeadline(time.Now().Add(c.idle))
+	return c.Conn.Write(p)
 }
 
 func closeWrite(c net.Conn) {

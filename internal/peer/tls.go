@@ -18,7 +18,7 @@ import (
 	"fdrop/internal/protocol"
 )
 
-const tlsTimeout = 30 * time.Second
+const tlsTimeout = 2 * time.Minute
 
 // ErrPeerCert signale un certificat de pair refusé.
 var ErrPeerCert = errors.New("certificat du pair invalide")

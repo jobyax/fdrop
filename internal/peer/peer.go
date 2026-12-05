@@ -9,17 +9,18 @@ import (
 )
 
 const (
-	dialTimeout      = 30 * time.Second
-	handshakeTimeout = 15 * time.Minute
+	dialTimeout = 30 * time.Second
+	// DefaultJoinTimeout borne l'attente du pair après le join.
+	DefaultJoinTimeout = 15 * time.Minute
 )
 
 // Join ouvre une connexion et renvoie le statut du relay.
-func Join(addr, code string, role byte) (net.Conn, byte, error) {
+func Join(addr, code string, role byte, wait time.Duration) (net.Conn, byte, error) {
 	conn, err := net.DialTimeout("tcp", addr, dialTimeout)
 	if err != nil {
 		return nil, 0, err
 	}
-	conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	conn.SetDeadline(time.Now().Add(wait))
 	if err := protocol.WriteJoin(conn, role, code); err != nil {
 		conn.Close()
 		return nil, 0, err

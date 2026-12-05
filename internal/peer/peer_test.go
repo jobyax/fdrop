@@ -1,6 +1,7 @@
 package peer
 
 import (
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func startStub(t *testing.T, reply byte) (string, <-chan joinInfo) {
 func TestJoinOK(t *testing.T) {
 	addr, info := startStub(t, protocol.StatusOK)
 
-	conn, status, err := Join(addr, "abc123", protocol.RoleSender)
+	conn, status, err := Join(addr, "abc123", protocol.RoleSender, DefaultJoinTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,10 +63,36 @@ func TestJoinOK(t *testing.T) {
 	}
 }
 
+func TestJoinTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		protocol.ReadJoin(c)
+		time.Sleep(200 * time.Millisecond)
+	}()
+
+	if _, _, err := Join(ln.Addr().String(), "ABC123", protocol.RoleSender, 50*time.Millisecond); !isTimeout(err) {
+		t.Fatalf("erreur = %v, attendu un timeout", err)
+	}
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 func TestJoinRefused(t *testing.T) {
 	addr, _ := startStub(t, protocol.StatusNoSession)
 
-	conn, status, err := Join(addr, "NOPE", protocol.RoleReceiver)
+	conn, status, err := Join(addr, "NOPE", protocol.RoleReceiver, DefaultJoinTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}

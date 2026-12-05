@@ -37,8 +37,8 @@ func main() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, "usage: %s relay [options]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s send -file PATH [-code CODE] [-relay addr]\n", os.Args[0])
-	fmt.Fprintf(os.Stderr, "       %s receive -code CODE -out PATH [-fingerprint HEX] [-relay addr]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s send -file PATH [-code CODE] [-relay addr] [-join-timeout 15m]\n", os.Args[0])
+	fmt.Fprintf(os.Stderr, "       %s receive -code CODE -out PATH [-fingerprint HEX] [-relay addr] [-join-timeout 15m]\n", os.Args[0])
 	os.Exit(2)
 }
 
@@ -46,6 +46,7 @@ func runJoin(name string, role byte, args []string) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	addr := fs.String("relay", "127.0.0.1:7000", "adresse du relay")
 	code := fs.String("code", "", "code de partage")
+	joinTimeout := fs.Duration("join-timeout", peer.DefaultJoinTimeout, "attente du pair, doit dépasser le session-ttl du relay")
 	var file, out, expected *string
 	if role == protocol.RoleSender {
 		file = fs.String("file", "", "fichier à envoyer")
@@ -60,6 +61,10 @@ func runJoin(name string, role byte, args []string) {
 	}
 	if out != nil && *out == "" {
 		fmt.Fprintf(os.Stderr, "%s: -out requis\n", name)
+		os.Exit(2)
+	}
+	if *joinTimeout <= 0 {
+		fmt.Fprintf(os.Stderr, "%s: -join-timeout doit être positif\n", name)
 		os.Exit(2)
 	}
 	identity, err := peer.NewIdentity(role)
@@ -84,7 +89,7 @@ func runJoin(name string, role byte, args []string) {
 		fmt.Printf("Empreinte — %s\n", identity.Fingerprint)
 	}
 
-	conn, status, err := peer.Join(*addr, *code, role)
+	conn, status, err := peer.Join(*addr, *code, role, *joinTimeout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 		os.Exit(1)
