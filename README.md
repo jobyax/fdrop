@@ -1,6 +1,6 @@
 # Fdrop
 
-End-to-end TLS 1.3 encrypted file transfer via a blind TCP relay.
+Transfert de fichiers chiffré de bout en bout (TLS 1.3) via un relay TCP aveugle.
 
 ## Composants
 
@@ -19,7 +19,7 @@ End-to-end TLS 1.3 encrypted file transfer via a blind TCP relay.
 - Après le handshake TLS, chaque client prouve à l'autre qu'il connaît le code (preuve liée à la session TLS), et le Sender n'envoie le fichier qu'après validation.
 - Chaque client présente un certificat éphémère et valide celui du pair. Le Sender affiche l'empreinte de son certificat, le Receiver peut la vérifier avec `-fingerprint`.
 
-## Quickstart
+## Démarrage rapide
 
 **Go 1.27+ requis.**
 
@@ -69,6 +69,10 @@ go run ./cmd/fdrop receive -code ABCD2345 -out ./recu.zip -fingerprint A1B2C3D4.
 - `-join-timeout` (15 min par défaut) : temps d'attente du pair, doit dépasser le `-session-ttl` du relais.
 
 Les messages d'erreur indiquent l'étape concernée : ouverture, copie, empreinte ou renommage, ou signalent une destination existante.
+
+## Contribuer
+
+Les instructions de compilation, de test et les conventions de code sont dans [CONTRIBUTING.md](CONTRIBUTING.md). Pour signaler une vulnérabilité, n'ouvrez pas d'issue publique et référez-vous au fichier [SECURITY.md](SECURITY.md).
 
 ## Licence
 
